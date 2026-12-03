@@ -1,0 +1,6 @@
+{
+  "appId": "com.fansensei.inputnilai",
+  "appName": "Input Nilai",
+  "webDir": "www",
+  "server": { "androidScheme": "https" }
+}

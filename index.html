@@ -1,0 +1,3129 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Aplikasi Kelas - Penanda & Input Nilai Siswa</title>
+    <link rel="icon" type="image/png" href="logo.png">
+    <link rel="apple-touch-icon" href="logo.png">
+
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Lucide Icons CDN -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- SheetJS for Excel -->
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+    <style>
+        html { background: #f1f5f9; overscroll-behavior-y: none; }
+        /* Saat di halaman utama, latar html/body ikut gelap agar tidak ada area putih di bawah / saat overscroll */
+        html.landing-active, html.landing-active body { background: #000; }
+        body { font-family: 'Inter', sans-serif; -webkit-tap-highlight-color: transparent; overscroll-behavior-y: none; }
+        .nl-grade-input { touch-action: manipulation; caret-color: #4f46e5; }
+        .nl-ink-wrap { background-color: #fffef7;
+            background-image: repeating-linear-gradient(to bottom, transparent 0, transparent 23px, #e2e8f0 23px, #e2e8f0 24px);
+            -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+        .nl-ink-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; display: block; }
+        .nl-ink-wrap { position: relative; cursor: pointer; touch-action: manipulation; }
+        #nl-student-vertical-list.nl-notes-hidden .nl-ink-wrap { display: none; }
+        .nl-grade-input[readonly] { caret-color: transparent; }
+        #nl-note-wrap { position: relative; background-color: #fffef7;
+            background-image: repeating-linear-gradient(to bottom, transparent 0, transparent 47px, #e2e8f0 47px, #e2e8f0 48px);
+            -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+        #nl-note-canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; display: block; }
+        #nl-pad-wrap { background-color: #fffef7;
+            background-image: linear-gradient(to bottom, transparent 0, transparent calc(68% - 1px), #cbd5e1 calc(68% - 1px), #cbd5e1 68%, transparent 68%);
+            -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+        #nl-pad-canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; display: block; }
+        .nl-grade-input:focus { border-color: #6366f1; box-shadow: 0 0 0 4px rgba(99,102,241,.18); }
+        .menu-tile { -webkit-user-select: none; user-select: none; width: calc((100% - 3 * 0.5rem) / 4); }
+        @media (min-width: 640px) { .menu-tile { width: calc((100% - 3 * 0.875rem) / 4); } }
+        .custom-scrollbar::-webkit-scrollbar { height: 5px; width: 5px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: #f1f5f9; border-radius: 4px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        .touch-btn { user-select: none; -webkit-user-select: none; }
+        input[type=number]::-webkit-inner-spin-button,
+        input[type=number]::-webkit-outer-spin-button {
+            -webkit-appearance: none;
+            margin: 0;
+        }
+        input[type=number] { -moz-appearance: textfield; }
+        .app-view { display: none; }
+        .app-view.active { display: flex; }
+        #view-landing { min-height: 100vh; min-height: 100dvh; }
+
+        /* ===== Latar halaman utama: hitam-gold, jaringan & atom ===== */
+        .bg-anim { position: fixed; top: 0; left: 0; width: 100%; height: 100vh; height: 100lvh; overflow: hidden; pointer-events: none; z-index: 0;
+            background: radial-gradient(ellipse at 50% 0%, #2b2109 0%, #0d0b05 55%, #000 100%); }
+        .bg-anim canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+    </style>
+</head>
+<body class="bg-slate-100 min-h-screen text-slate-800 antialiased">
+
+    <!-- =========================================================
+         SCRIPT NAVIGASI & URL BERSAMA
+    ========================================================== -->
+    <script>
+        const SHARED_DEFAULT_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzVuPskyX-w79icdWen7zXcqGS0ZxxNZylU4Wi986WKjlXqUtv8IMwe-ei7GLfU4m0I3Q/exec';
+
+        // Urutkan siswa: per kelas (natural, mis. 8A < 8B < 8D < 10A), lalu abjad nama
+        function sortStudentsInPlace(arr) {
+            const collator = new Intl.Collator('id', { numeric: true, sensitivity: 'base' });
+            arr.sort((a, b) => {
+                const k = collator.compare(String(a.kelas || '').trim(), String(b.kelas || '').trim());
+                if (k !== 0) return k;
+                return collator.compare(String(a.nama || '').trim(), String(b.nama || '').trim());
+            });
+            return arr;
+        }
+
+        function getSharedScriptUrl() {
+            try {
+                return localStorage.getItem('app_script_url') || SHARED_DEFAULT_SCRIPT_URL;
+            } catch (e) {
+                return SHARED_DEFAULT_SCRIPT_URL;
+            }
+        }
+
+        function setSharedScriptUrl(url) {
+            try { localStorage.setItem('app_script_url', url); } catch (e) {}
+        }
+
+        function showView(name) {
+            document.querySelectorAll('.app-view').forEach(el => el.classList.remove('active'));
+            if (name === 'penanda') {
+                document.getElementById('view-penanda').classList.add('active');
+            } else if (name === 'nilai') {
+                document.getElementById('view-nilai').classList.add('active');
+                setTimeout(function () { if (typeof nl_initInkCanvases === 'function') nl_initInkCanvases(); }, 60);
+            } else {
+                document.getElementById('view-landing').classList.add('active');
+            }
+            document.documentElement.classList.toggle('landing-active', name !== 'penanda' && name !== 'nilai');
+            window.scrollTo(0, 0);
+            if (window.lucide) lucide.createIcons();
+        }
+        document.documentElement.classList.add('landing-active');
+
+        function openLmsChooser() {
+            document.getElementById('lms-chooser-modal').classList.remove('hidden');
+            if (window.lucide) lucide.createIcons();
+        }
+        function closeLmsChooser() {
+            document.getElementById('lms-chooser-modal').classList.add('hidden');
+        }
+        function openDocChooser() {
+            document.getElementById('doc-chooser-modal').classList.remove('hidden');
+            if (window.lucide) lucide.createIcons();
+        }
+        function closeDocChooser() {
+            document.getElementById('doc-chooser-modal').classList.add('hidden');
+        }
+        document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { closeLmsChooser(); closeDocChooser(); } });
+
+        function openSharedConfigModal() {
+            document.getElementById('shared-script-url-input').value = getSharedScriptUrl();
+            document.getElementById('shared-config-modal').classList.remove('hidden');
+        }
+        function closeSharedConfigModal() {
+            document.getElementById('shared-config-modal').classList.add('hidden');
+        }
+        async function saveSharedConfig() {
+            const url = document.getElementById('shared-script-url-input').value.trim() || SHARED_DEFAULT_SCRIPT_URL;
+            setSharedScriptUrl(url);
+            pn_scriptUrl = url;
+            nl_scriptUrl = url;
+            const pnInput = document.getElementById('pn-script-url-input');
+            const nlInput = document.getElementById('nl-script-url-input');
+            if (pnInput) pnInput.value = url;
+            if (nlInput) nlInput.value = url;
+            closeSharedConfigModal();
+            await pn_fetchFromGoogleSheet();
+            await nl_fetchFromGoogleSheet();
+        }
+    </script>
+
+    <!-- =========================================================
+         HALAMAN UTAMA / LANDING - PILIH MODUL
+    ========================================================== -->
+    <div id="view-landing" class="app-view active min-h-screen w-full flex-col items-center justify-center p-5 relative">
+        <!-- Latar animasi bergerak -->
+        <div class="bg-anim" aria-hidden="true"><canvas id="bg-network"></canvas></div>
+        <div class="max-w-md md:max-w-3xl w-full mx-auto text-center space-y-8 py-10 relative z-10">
+            <div class="space-y-2">
+                <img src="logo.png" alt="Logo" class="w-24 h-24 object-contain mx-auto">
+                <h1 class="text-xl sm:text-2xl font-extrabold text-[#f5c518] mt-3 drop-shadow-[0_0_12px_rgba(245,197,24,0.35)]">Aplikasi Data Siswa</h1>
+                <p class="text-sm text-slate-300 font-medium">Pilih modul yang ingin Anda buka. Gunakan modul di bawah sesuai kebutuhan kelas Anda.</p>
+            </div>
+
+            <div class="menu-grid flex flex-wrap justify-center gap-2 sm:gap-3.5">
+                <a href="https://fansensei12.github.io/presenly/" target="_blank" rel="noopener noreferrer" class="menu-tile group relative aspect-square flex flex-col items-center justify-center gap-1.5 sm:gap-2.5 p-1.5 sm:p-3 bg-white hover:bg-[#b026ff]/10 active:scale-[0.96] rounded-2xl border border-slate-200 hover:border-[#b026ff]/50 shadow-md transition-all text-center">
+                    <i data-lucide="external-link" class="w-3 h-3 sm:w-3.5 sm:h-3.5 absolute top-1.5 right-1.5 sm:top-2.5 sm:right-2.5 text-slate-300 group-hover:text-[#b026ff] transition-colors"></i>
+                    <div class="w-10 h-10 sm:w-16 sm:h-16 shrink-0 rounded-xl sm:rounded-2xl bg-[#b026ff] text-white flex items-center justify-center shadow-md shadow-[#b026ff]/40 group-hover:scale-110 transition-transform">
+                        <i data-lucide="user-check" class="w-5 h-5 sm:w-8 sm:h-8"></i>
+                    </div>
+                    <div class="min-w-0 w-full">
+                        <h2 class="font-bold text-slate-900 text-[10px] sm:text-sm leading-tight">Presenly</h2>
+                        <p class="hidden sm:block text-[11px] text-slate-500 mt-1 leading-snug line-clamp-2">Presensi & rekap kehadiran</p>
+                    </div>
+                </a>
+                <button type="button" onclick="showView('nilai')" class="menu-tile group relative aspect-square flex flex-col items-center justify-center gap-1.5 sm:gap-2.5 p-1.5 sm:p-3 bg-white hover:bg-indigo-50 active:scale-[0.96] rounded-2xl border border-slate-200 hover:border-indigo-300 shadow-md transition-all text-center">
+                    
+                    <div class="w-10 h-10 sm:w-16 sm:h-16 shrink-0 rounded-xl sm:rounded-2xl bg-indigo-600 text-white flex items-center justify-center shadow-md shadow-indigo-200 group-hover:scale-110 transition-transform">
+                        <i data-lucide="calculator" class="w-5 h-5 sm:w-8 sm:h-8"></i>
+                    </div>
+                    <div class="min-w-0 w-full">
+                        <h2 class="font-bold text-slate-900 text-[10px] sm:text-sm leading-tight">Input Nilai</h2>
+                        <p class="hidden sm:block text-[11px] text-slate-500 mt-1 leading-snug line-clamp-2">Input & rata-rata nilai siswa</p>
+                    </div>
+                </button>
+                <button type="button" onclick="showView('penanda')" class="menu-tile group relative aspect-square flex flex-col items-center justify-center gap-1.5 sm:gap-2.5 p-1.5 sm:p-3 bg-white hover:bg-emerald-50 active:scale-[0.96] rounded-2xl border border-slate-200 hover:border-emerald-300 shadow-md transition-all text-center">
+                    
+                    <div class="w-10 h-10 sm:w-16 sm:h-16 shrink-0 rounded-xl sm:rounded-2xl bg-emerald-600 text-white flex items-center justify-center shadow-md shadow-emerald-200 group-hover:scale-110 transition-transform">
+                        <i data-lucide="file-spreadsheet" class="w-5 h-5 sm:w-8 sm:h-8"></i>
+                    </div>
+                    <div class="min-w-0 w-full">
+                        <h2 class="font-bold text-slate-900 text-[10px] sm:text-sm leading-tight">Penanda Siswa</h2>
+                        <p class="hidden sm:block text-[11px] text-slate-500 mt-1 leading-snug line-clamp-2">Centang tugas & catatan harian</p>
+                    </div>
+                </button>
+                <button type="button" onclick="openLmsChooser()" class="menu-tile group relative aspect-square flex flex-col items-center justify-center gap-1.5 sm:gap-2.5 p-1.5 sm:p-3 bg-white hover:bg-[#fff8dc] active:scale-[0.96] rounded-2xl border border-slate-200 hover:border-[#e6b800] shadow-md transition-all text-center">
+                    <i data-lucide="chevrons-up-down" class="w-3 h-3 sm:w-3.5 sm:h-3.5 absolute top-1.5 right-1.5 sm:top-2.5 sm:right-2.5 text-slate-300 group-hover:text-[#e6b800] transition-colors"></i>
+                    <div class="w-10 h-10 sm:w-16 sm:h-16 shrink-0 rounded-xl sm:rounded-2xl bg-[#e6b800] text-white flex items-center justify-center shadow-md shadow-[#e6b800]/40 group-hover:scale-110 transition-transform">
+                        <i data-lucide="book-open" class="w-5 h-5 sm:w-8 sm:h-8"></i>
+                    </div>
+                    <div class="min-w-0 w-full">
+                        <h2 class="font-bold text-slate-900 text-[10px] sm:text-sm leading-tight">LMS</h2>
+                        <p class="hidden sm:block text-[11px] text-slate-500 mt-1 leading-snug line-clamp-2">Pilih LMS Guru atau Siswa</p>
+                    </div>
+                </button>
+                <a href="https://fansensei12.github.io/LMSpendidikanpancasila/absena" target="_blank" rel="noopener noreferrer" class="menu-tile group relative aspect-square flex flex-col items-center justify-center gap-1.5 sm:gap-2.5 p-1.5 sm:p-3 bg-white hover:bg-red-50 active:scale-[0.96] rounded-2xl border border-slate-200 hover:border-red-800/50 shadow-md transition-all text-center">
+                    <i data-lucide="external-link" class="w-3 h-3 sm:w-3.5 sm:h-3.5 absolute top-1.5 right-1.5 sm:top-2.5 sm:right-2.5 text-slate-300 group-hover:text-[#8b0000] transition-colors"></i>
+                    <div class="w-10 h-10 sm:w-16 sm:h-16 shrink-0 rounded-xl sm:rounded-2xl bg-[#8b0000] text-white flex items-center justify-center shadow-md shadow-[#8b0000]/40 group-hover:scale-110 transition-transform">
+                        <i data-lucide="clipboard-check" class="w-5 h-5 sm:w-8 sm:h-8"></i>
+                    </div>
+                    <div class="min-w-0 w-full">
+                        <h2 class="font-bold text-slate-900 text-[10px] sm:text-sm leading-tight">Absena</h2>
+                        <p class="hidden sm:block text-[11px] text-slate-500 mt-1 leading-snug line-clamp-2">Aplikasi absensi siswa</p>
+                    </div>
+                </a>
+                <a href="https://fansensei12.github.io/LMSpendidikanpancasila/data" target="_blank" rel="noopener noreferrer" class="menu-tile group relative aspect-square flex flex-col items-center justify-center gap-1.5 sm:gap-2.5 p-1.5 sm:p-3 bg-white hover:bg-sky-50 active:scale-[0.96] rounded-2xl border border-slate-200 hover:border-sky-300 shadow-md transition-all text-center">
+                    <i data-lucide="external-link" class="w-3 h-3 sm:w-3.5 sm:h-3.5 absolute top-1.5 right-1.5 sm:top-2.5 sm:right-2.5 text-slate-300 group-hover:text-sky-500 transition-colors"></i>
+                    <div class="w-10 h-10 sm:w-16 sm:h-16 shrink-0 rounded-xl sm:rounded-2xl bg-sky-600 text-white flex items-center justify-center shadow-md shadow-sky-200 group-hover:scale-110 transition-transform">
+                        <i data-lucide="database" class="w-5 h-5 sm:w-8 sm:h-8"></i>
+                    </div>
+                    <div class="min-w-0 w-full">
+                        <h2 class="font-bold text-slate-900 text-[10px] sm:text-sm leading-tight">DataBase</h2>
+                        <p class="hidden sm:block text-[11px] text-slate-500 mt-1 leading-snug line-clamp-2">Data induk siswa & kelas</p>
+                    </div>
+                </a>
+                <a href="perpustakaan.html" target="_blank" rel="noopener noreferrer" class="menu-tile group relative aspect-square flex flex-col items-center justify-center gap-1.5 sm:gap-2.5 p-1.5 sm:p-3 bg-white hover:bg-cyan-50 active:scale-[0.96] rounded-2xl border border-slate-200 hover:border-cyan-300 shadow-md transition-all text-center">
+                    <i data-lucide="external-link" class="w-3 h-3 sm:w-3.5 sm:h-3.5 absolute top-1.5 right-1.5 sm:top-2.5 sm:right-2.5 text-slate-300 group-hover:text-cyan-500 transition-colors"></i>
+                    <div class="w-10 h-10 sm:w-16 sm:h-16 shrink-0 rounded-xl sm:rounded-2xl bg-cyan-500 text-white flex items-center justify-center shadow-md shadow-cyan-200 group-hover:scale-110 transition-transform">
+                        <i data-lucide="library" class="w-5 h-5 sm:w-8 sm:h-8"></i>
+                    </div>
+                    <div class="min-w-0 w-full">
+                        <h2 class="font-bold text-slate-900 text-[10px] sm:text-sm leading-tight">Media Ajar</h2>
+                        <p class="hidden sm:block text-[11px] text-slate-500 mt-1 leading-snug line-clamp-2">Sumber & media pembelajaran</p>
+                    </div>
+                </a>
+                <a href="https://fansensei12.github.io/LMSpendidikanpancasila/tracking" target="_blank" rel="noopener noreferrer" class="menu-tile group relative aspect-square flex flex-col items-center justify-center gap-1.5 sm:gap-2.5 p-1.5 sm:p-3 bg-white hover:bg-violet-50 active:scale-[0.96] rounded-2xl border border-slate-200 hover:border-violet-300 shadow-md transition-all text-center">
+                    <i data-lucide="external-link" class="w-3 h-3 sm:w-3.5 sm:h-3.5 absolute top-1.5 right-1.5 sm:top-2.5 sm:right-2.5 text-slate-300 group-hover:text-violet-500 transition-colors"></i>
+                    <div class="w-10 h-10 sm:w-16 sm:h-16 shrink-0 rounded-xl sm:rounded-2xl bg-violet-600 text-white flex items-center justify-center shadow-md shadow-violet-200 group-hover:scale-110 transition-transform">
+                        <i data-lucide="list-checks" class="w-5 h-5 sm:w-8 sm:h-8"></i>
+                    </div>
+                    <div class="min-w-0 w-full">
+                        <h2 class="font-bold text-slate-900 text-[10px] sm:text-sm leading-tight">Tracking Tugas</h2>
+                        <p class="hidden sm:block text-[11px] text-slate-500 mt-1 leading-snug line-clamp-2">Pantau progres tugas siswa</p>
+                    </div>
+                </a>
+                <a href="https://fansensei12.github.io/absensipgsmp7" target="_blank" rel="noopener noreferrer" class="menu-tile group relative aspect-square flex flex-col items-center justify-center gap-1.5 sm:gap-2.5 p-1.5 sm:p-3 bg-white hover:bg-teal-50 active:scale-[0.96] rounded-2xl border border-slate-200 hover:border-teal-300 shadow-md transition-all text-center">
+                    <i data-lucide="external-link" class="w-3 h-3 sm:w-3.5 sm:h-3.5 absolute top-1.5 right-1.5 sm:top-2.5 sm:right-2.5 text-slate-300 group-hover:text-teal-500 transition-colors"></i>
+                    <div class="w-10 h-10 sm:w-16 sm:h-16 shrink-0 rounded-xl sm:rounded-2xl bg-teal-600 text-white flex items-center justify-center shadow-md shadow-teal-200 group-hover:scale-110 transition-transform">
+                        <i data-lucide="user-round-check" class="w-5 h-5 sm:w-8 sm:h-8"></i>
+                    </div>
+                    <div class="min-w-0 w-full">
+                        <h2 class="font-bold text-slate-900 text-[10px] sm:text-sm leading-tight">Presensi Guru</h2>
+                        <p class="hidden sm:block text-[11px] text-slate-500 mt-1 leading-snug line-clamp-2">Absensi kehadiran guru</p>
+                    </div>
+                </a>
+                <a href="konversinilai.html" target="_blank" rel="noopener noreferrer" class="menu-tile group relative aspect-square flex flex-col items-center justify-center gap-1.5 sm:gap-2.5 p-1.5 sm:p-3 bg-white hover:bg-rose-50 active:scale-[0.96] rounded-2xl border border-slate-200 hover:border-rose-300 shadow-md transition-all text-center">
+                    <i data-lucide="external-link" class="w-3 h-3 sm:w-3.5 sm:h-3.5 absolute top-1.5 right-1.5 sm:top-2.5 sm:right-2.5 text-slate-300 group-hover:text-rose-500 transition-colors"></i>
+                    <div class="w-10 h-10 sm:w-16 sm:h-16 shrink-0 rounded-xl sm:rounded-2xl bg-rose-600 text-white flex items-center justify-center shadow-md shadow-rose-200 group-hover:scale-110 transition-transform">
+                        <i data-lucide="arrow-left-right" class="w-5 h-5 sm:w-8 sm:h-8"></i>
+                    </div>
+                    <div class="min-w-0 w-full">
+                        <h2 class="font-bold text-slate-900 text-[10px] sm:text-sm leading-tight">Konversi Nilai</h2>
+                        <p class="hidden sm:block text-[11px] text-slate-500 mt-1 leading-snug line-clamp-2">Konversi & olah nilai siswa</p>
+                    </div>
+                </a>
+                <button type="button" onclick="openDocChooser()" class="menu-tile group relative aspect-square flex flex-col items-center justify-center gap-1.5 sm:gap-2.5 p-1.5 sm:p-3 bg-white hover:bg-fuchsia-50 active:scale-[0.96] rounded-2xl border border-slate-200 hover:border-fuchsia-300 shadow-md transition-all text-center">
+                    <i data-lucide="chevrons-up-down" class="w-3 h-3 sm:w-3.5 sm:h-3.5 absolute top-1.5 right-1.5 sm:top-2.5 sm:right-2.5 text-slate-300 group-hover:text-fuchsia-500 transition-colors"></i>
+                    <div class="w-10 h-10 sm:w-16 sm:h-16 shrink-0 rounded-xl sm:rounded-2xl bg-fuchsia-600 text-white flex items-center justify-center shadow-md shadow-fuchsia-200 group-hover:scale-110 transition-transform">
+                        <i data-lucide="files" class="w-5 h-5 sm:w-8 sm:h-8"></i>
+                    </div>
+                    <div class="min-w-0 w-full">
+                        <h2 class="font-bold text-slate-900 text-[10px] sm:text-sm leading-tight">PDF & Kartu</h2>
+                        <p class="hidden sm:block text-[11px] text-slate-500 mt-1 leading-snug line-clamp-2">Pilih To PDF atau Generator Kartu</p>
+                    </div>
+                </button>
+            </div>
+
+            <button onclick="openSharedConfigModal()" class="inline-flex items-center gap-1.5 text-xs font-semibold text-yellow-600 hover:text-yellow-400">
+                <i data-lucide="link-2" class="w-3.5 h-3.5"></i> Atur URL Google Apps Script
+            </button>
+        </div>
+    </div>
+
+    <!-- MODAL KONEKSI BERSAMA -->
+    <div id="lms-chooser-modal" onclick="if(event.target===this)closeLmsChooser()" class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-[70] flex items-center justify-center p-4 hidden">
+        <div class="bg-white rounded-3xl max-w-sm w-full p-5 shadow-2xl border border-slate-100 space-y-4">
+            <div class="flex items-center justify-between">
+                <h3 class="font-bold text-slate-900 text-base flex items-center gap-2">
+                    <i data-lucide="book-open" class="w-5 h-5 text-[#e6b800]"></i> Pilih LMS
+                </h3>
+                <button type="button" onclick="closeLmsChooser()" class="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg" aria-label="Tutup"><i data-lucide="x" class="w-5 h-5"></i></button>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+                <a href="https://fansensei12.github.io/LMSpendidikanpancasila/guru" target="_blank" rel="noopener noreferrer" onclick="closeLmsChooser()" class="group flex flex-col items-center justify-center gap-2 p-4 aspect-square bg-white hover:bg-[#fff8dc] active:scale-[0.96] rounded-2xl border border-slate-200 hover:border-[#e6b800] shadow-md transition-all text-center">
+                    <div class="w-16 h-16 rounded-2xl bg-[#e6b800] text-white flex items-center justify-center shadow-md shadow-[#e6b800]/40 group-hover:scale-110 transition-transform"><i data-lucide="presentation" class="w-8 h-8"></i></div>
+                    <span class="font-bold text-slate-900 text-sm">Guru</span>
+                    <span class="text-[11px] text-slate-500 leading-snug">Kelola materi & tugas</span>
+                </a>
+                <a href="https://fansensei12.github.io/LMSpendidikanpancasila" target="_blank" rel="noopener noreferrer" onclick="closeLmsChooser()" class="group flex flex-col items-center justify-center gap-2 p-4 aspect-square bg-white hover:bg-orange-50 active:scale-[0.96] rounded-2xl border border-slate-200 hover:border-orange-300 shadow-md transition-all text-center">
+                    <div class="w-16 h-16 rounded-2xl bg-orange-500 text-white flex items-center justify-center shadow-md shadow-orange-200 group-hover:scale-110 transition-transform"><i data-lucide="graduation-cap" class="w-8 h-8"></i></div>
+                    <span class="font-bold text-slate-900 text-sm">Murid</span>
+                    <span class="text-[11px] text-slate-500 leading-snug">Belajar & materi siswa</span>
+                </a>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL PILIH: TO PDF / GENERATOR KARTU -->
+    <div id="doc-chooser-modal" onclick="if(event.target===this)closeDocChooser()" class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-[70] flex items-center justify-center p-4 hidden">
+        <div class="bg-white rounded-3xl max-w-sm w-full p-5 shadow-2xl border border-slate-100 space-y-4">
+            <div class="flex items-center justify-between">
+                <h3 class="font-bold text-slate-900 text-base flex items-center gap-2">
+                    <i data-lucide="files" class="w-5 h-5 text-fuchsia-600"></i> Pilih Alat
+                </h3>
+                <button type="button" onclick="closeDocChooser()" class="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg" aria-label="Tutup"><i data-lucide="x" class="w-5 h-5"></i></button>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+                <a href="https://fansensei12.github.io/irfan2pdf" target="_blank" rel="noopener noreferrer" onclick="closeDocChooser()" class="group flex flex-col items-center justify-center gap-2 p-4 aspect-square bg-white hover:bg-slate-50 active:scale-[0.96] rounded-2xl border border-slate-200 hover:border-slate-300 shadow-md transition-all text-center">
+                    <div class="w-16 h-16 rounded-2xl bg-slate-600 text-white flex items-center justify-center shadow-md shadow-slate-200 group-hover:scale-110 transition-transform"><i data-lucide="file-text" class="w-8 h-8"></i></div>
+                    <span class="font-bold text-slate-900 text-sm">To PDF</span>
+                    <span class="text-[11px] text-slate-500 leading-snug">Ubah dokumen menjadi PDF</span>
+                </a>
+                <a href="kartu.html" target="_blank" rel="noopener noreferrer" onclick="closeDocChooser()" class="group flex flex-col items-center justify-center gap-2 p-4 aspect-square bg-white hover:bg-fuchsia-50 active:scale-[0.96] rounded-2xl border border-slate-200 hover:border-fuchsia-300 shadow-md transition-all text-center">
+                    <div class="w-16 h-16 rounded-2xl bg-fuchsia-600 text-white flex items-center justify-center shadow-md shadow-fuchsia-200 group-hover:scale-110 transition-transform"><i data-lucide="id-card" class="w-8 h-8"></i></div>
+                    <span class="font-bold text-slate-900 text-sm">Generator Kartu</span>
+                    <span class="text-[11px] text-slate-500 leading-snug">Buat kartu otomatis</span>
+                </a>
+            </div>
+        </div>
+    </div>
+
+    <div id="shared-config-modal" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-[70] flex items-center justify-center p-4 hidden">
+        <div class="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl border border-slate-100 space-y-4">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+                <h3 class="font-bold text-slate-900 text-sm flex items-center gap-2">
+                    <i data-lucide="link" class="w-4 h-4 text-slate-700"></i>
+                    <span>Hubungkan ke Google Sheets</span>
+                </h3>
+                <button onclick="closeSharedConfigModal()" class="text-slate-400 hover:text-slate-600"><i data-lucide="x" class="w-4 h-4"></i></button>
+            </div>
+            <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1">URL Web App Google Apps Script</label>
+                <input type="url" id="shared-script-url-input" placeholder="https://script.google.com/macros/s/.../exec"
+                    class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-slate-500">
+                <p class="text-[10px] text-slate-400 mt-1">Satu URL ini dipakai bersama oleh modul Penanda Siswa dan Input Nilai.</p>
+            </div>
+            <div class="flex items-center justify-end gap-2 pt-2">
+                <button onclick="closeSharedConfigModal()" class="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl">Batal</button>
+                <button onclick="saveSharedConfig()" class="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl shadow-xs">Simpan & Sync</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- =========================================================
+         MODUL: PENANDA SISWA
+    ========================================================== -->
+    <div id="view-penanda" class="app-view min-h-screen w-full flex-col text-slate-800 relative">
+
+    <div id="pn-sidebar-overlay" onclick="pn_closeSidebar()" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-40 hidden transition-opacity duration-300 opacity-0"></div>
+
+    <aside id="pn-sidebar" class="fixed top-0 left-0 bottom-0 w-72 bg-white z-50 shadow-2xl transform -translate-x-full transition-transform duration-300 ease-in-out flex flex-col justify-between border-r border-slate-200">
+        <div class="p-5 space-y-6 overflow-y-auto custom-scrollbar">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-4">
+                <div class="flex items-center gap-2.5">
+                    <div class="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-md shadow-emerald-200 shrink-0">
+                        <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
+                    </div>
+                    <div>
+                        <h2 class="font-bold text-slate-900 text-[10px] sm:text-sm leading-tight">Menu Navigasi</h2>
+                        <p class="text-[10px] text-slate-400 font-medium">Aksi & Pengaturan</p>
+                    </div>
+                </div>
+                <button onclick="pn_closeSidebar()" title="Tutup Sidebar" class="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-xl transition-colors">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+
+            <div class="space-y-2.5">
+                <span class="text-[10px] font-bold text-slate-400 uppercase tracking-wider block px-1">Menu Aksi Utama</span>
+
+                <button onclick="pn_openConfigModal(); pn_closeSidebar();" class="w-full flex items-center gap-3 px-3.5 py-2.5 bg-emerald-50 hover:bg-emerald-100/80 active:scale-98 text-emerald-800 text-xs font-bold rounded-xl border border-emerald-200 transition-all text-left group">
+                    <div class="w-7 h-7 rounded-lg bg-emerald-600 text-white flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform">
+                        <i data-lucide="link-2" class="w-4 h-4"></i>
+                    </div>
+                    <div class="flex-1 min-w-0">
+                        <span class="block truncate">Connect Sheet</span>
+                        <span class="block text-[10px] text-emerald-600/80 font-normal truncate">Atur URL Google Apps Script</span>
+                    </div>
+                </button>
+
+                <button onclick="pn_openAddStudentModal(); pn_closeSidebar();" class="w-full flex items-center gap-3 px-3.5 py-2.5 bg-indigo-50 hover:bg-indigo-100/80 active:scale-98 text-indigo-800 text-xs font-bold rounded-xl border border-indigo-200 transition-all text-left group">
+                    <div class="w-7 h-7 rounded-lg bg-indigo-600 text-white flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform">
+                        <i data-lucide="user-plus" class="w-4 h-4"></i>
+                    </div>
+                    <div class="flex-1 min-w-0">
+                        <span class="block truncate">+ Tambah Siswa</span>
+                        <span class="block text-[10px] text-indigo-600/80 font-normal truncate">Siswa baru ke daftar</span>
+                    </div>
+                </button>
+
+                <button onclick="pn_openAddColumnModal(); pn_closeSidebar();" class="w-full flex items-center gap-3 px-3.5 py-2.5 bg-slate-50 hover:bg-slate-100 active:scale-98 text-slate-800 text-xs font-bold rounded-xl border border-slate-200 transition-all text-left group">
+                    <div class="w-7 h-7 rounded-lg bg-slate-800 text-white flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform">
+                        <i data-lucide="plus-circle" class="w-4 h-4"></i>
+                    </div>
+                    <div class="flex-1 min-w-0">
+                        <span class="block truncate">+ Tambah Kolom</span>
+                        <span class="block text-[10px] text-slate-500 font-normal truncate">Jenis centang baru</span>
+                    </div>
+                </button>
+
+                <button onclick="pn_exportToExcel(); pn_closeSidebar();" class="w-full flex items-center gap-3 px-3.5 py-2.5 bg-slate-50 hover:bg-slate-100 active:scale-98 text-slate-800 text-xs font-bold rounded-xl border border-slate-200 transition-all text-left group">
+                    <div class="w-7 h-7 rounded-lg bg-slate-700 text-white flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform">
+                        <i data-lucide="download" class="w-4 h-4"></i>
+                    </div>
+                    <div class="flex-1 min-w-0">
+                        <span class="block truncate">Export Excel</span>
+                        <span class="block text-[10px] text-slate-500 font-normal truncate">Unduh file .xlsx</span>
+                    </div>
+                </button>
+            </div>
+
+            <div class="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-2">
+                <span class="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Sinkronisasi</span>
+                <div class="flex items-center justify-between">
+                    <span class="text-xs text-slate-600 font-medium">Google Sheets</span>
+                    <button onclick="pn_fetchFromGoogleSheet(); pn_closeSidebar();" title="Refresh dari Sheet" class="p-1.5 bg-white border border-slate-200 rounded-lg text-indigo-600 hover:text-indigo-800 shadow-2xs">
+                        <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <div class="p-4 border-t border-slate-100 bg-slate-50/50">
+            <p class="text-[10px] text-slate-400 text-center font-medium">Penanda Siswa &copy; 2026</p>
+        </div>
+    </aside>
+
+    <header class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-xs">
+        <div class="max-w-7xl mx-auto px-3 sm:px-6 py-3 flex items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+                <div class="flex items-center gap-2.5">
+                    <div class="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-md shadow-emerald-200 shrink-0">
+                        <i data-lucide="file-spreadsheet" class="w-5 h-5"></i>
+                    </div>
+                    <div>
+                        <div class="flex items-center gap-2">
+                            <h1 class="font-bold text-slate-900 text-base sm:text-lg leading-tight">Penanda Siswa</h1>
+                            <span id="pn-sync-status-badge" class="inline-flex items-center gap-1 text-[10px] font-bold bg-amber-50 text-amber-700 px-2 py-0.5 rounded-full border border-amber-200">
+                                <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span> Disk Mode
+                            </span>
+                        </div>
+                        <p id="pn-sub-status-text" class="text-[11px] text-slate-500 font-medium hidden sm:block">Sinkron ke Sheet "Penanda"</p>
+                    </div>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-2">
+                <button onclick="showView('landing')" title="Kembali ke Menu Utama" class="inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-100 active:scale-95 text-slate-700 text-xs font-semibold rounded-xl border border-slate-200 shadow-xs transition-all min-h-[38px]">
+                    <i data-lucide="home" class="w-4 h-4"></i>
+                    <span class="hidden sm:inline">Menu Utama</span>
+                </button>
+                <button onclick="pn_toggleSidebar()" title="Buka Menu Sidebar" class="inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2 bg-slate-900 hover:bg-slate-800 active:scale-95 text-white text-xs font-semibold rounded-xl shadow-xs transition-all min-h-[38px]">
+                    <i data-lucide="panel-left" class="w-4 h-4"></i>
+                    <span class="hidden sm:inline">Menu Sidebar</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <main class="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-3 sm:py-5 space-y-3">
+        <div class="bg-white p-3 rounded-2xl border border-slate-200 shadow-xs flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
+            <div class="flex items-center gap-2 flex-1">
+                <div class="relative flex-1">
+                    <i data-lucide="search" class="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"></i>
+                    <input type="text" id="pn-search-input" placeholder="Cari nama, kelas, NIS..." 
+                        class="w-full pl-9 pr-8 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                    <button type="button" id="pn-clear-search-btn" onclick="pn_clearSearchInput()" title="Hapus pencarian" class="hidden absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 focus:outline-none p-0.5 rounded-full hover:bg-slate-200 transition-all">
+                        <i data-lucide="x" class="w-3.5 h-3.5"></i>
+                    </button>
+                </div>
+
+                <select id="pn-filter-class" class="px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none shrink-0">
+                    <option value="NONE">-- Pilih Kelas --</option>
+                    <option value="ALL">Semua Kelas</option>
+                </select>
+            </div>
+
+            <div class="flex items-center justify-between sm:justify-end gap-2 border-t sm:border-t-0 pt-2 sm:pt-0 border-slate-100">
+                <span id="pn-counter-info" class="bg-indigo-50 text-indigo-700 px-2.5 py-1 rounded-lg text-xs font-bold">0 Siswa</span>
+                <button onclick="pn_fetchFromGoogleSheet()" title="Tarik data terbaru dari Sheet" class="text-xs text-indigo-600 hover:text-indigo-800 font-semibold flex items-center gap-1">
+                    <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> Refresh Sheet
+                </button>
+            </div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden flex flex-col">
+            <div id="pn-summary-header" class="bg-slate-50 px-3 sm:px-4 py-2.5 border-b border-slate-200 flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2 overflow-x-auto custom-scrollbar flex-1">
+                    <span class="text-xs font-bold text-slate-500 uppercase shrink-0">Ringkasan Centang:</span>
+                    <div id="pn-column-pills-container" class="flex items-center gap-1.5 shrink-0"></div>
+                </div>
+                <button type="button" onclick="pn_toggleSummaryHeader()" id="pn-btn-toggle-summary" title="Sembunyikan Ringkasan" class="text-slate-400 hover:text-slate-600 focus:outline-none p-1 rounded-lg hover:bg-slate-200 shrink-0 transition-all">
+                    <i data-lucide="chevron-up" class="w-4 h-4"></i>
+                </button>
+            </div>
+
+            <div id="pn-summary-hidden-bar" class="hidden bg-slate-50/70 px-3 sm:px-4 py-1.5 border-b border-slate-200 flex items-center justify-between">
+                <span class="text-[11px] font-medium text-slate-400 italic">Ringkasan centang tersembunyi</span>
+                <button type="button" onclick="pn_toggleSummaryHeader()" class="text-xs text-indigo-600 hover:text-indigo-800 font-semibold flex items-center gap-1">
+                    <i data-lucide="eye" class="w-3.5 h-3.5"></i> Tampilkan Ringkasan
+                </button>
+            </div>
+
+            <div id="pn-student-vertical-list" class="divide-y divide-slate-100"></div>
+        </div>
+    </main>
+
+    <!-- MODAL CONNECT GOOGLE SHEET -->
+    <div id="pn-config-modal" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-50 flex items-center justify-center p-4 hidden">
+        <div class="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl border border-slate-100 space-y-4">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+                <h3 class="font-bold text-slate-900 text-sm flex items-center gap-2">
+                    <i data-lucide="link" class="w-4 h-4 text-emerald-600"></i>
+                    <span>Hubungkan ke Google Sheets</span>
+                </h3>
+                <button onclick="pn_closeConfigModal()"><i data-lucide="x" class="w-4 h-4 text-slate-400"></i></button>
+            </div>
+            <div class="space-y-3">
+                <div>
+                    <label class="block text-xs font-bold text-slate-700 mb-1">URL Web App Google Apps Script</label>
+                    <input type="url" id="pn-script-url-input" placeholder="https://script.google.com/macros/s/.../exec" 
+                        class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-emerald-500">
+                </div>
+            </div>
+            <div class="flex items-center justify-end gap-2 pt-2">
+                <button onclick="pn_closeConfigModal()" class="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl">Batal</button>
+                <button onclick="pn_saveConfig()" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-xs">Simpan & Sync</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL TAMBAH SISWA -->
+    <div id="pn-student-modal" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-50 flex items-center justify-center p-4 hidden">
+        <div class="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl border border-slate-100 space-y-4">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+                <h3 class="font-bold text-slate-900 text-sm">Tambah Siswa Baru</h3>
+                <button onclick="pn_closeStudentModal()"><i data-lucide="x" class="w-4 h-4 text-slate-400"></i></button>
+            </div>
+            <div class="space-y-3">
+                <div>
+                    <label class="block text-xs font-bold text-slate-700 mb-1">Nama Siswa *</label>
+                    <input type="text" id="pn-student-name-input" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs">
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                    <div>
+                        <label class="block text-xs font-bold text-slate-700 mb-1">Kelas</label>
+                        <input type="text" id="pn-student-class-input" placeholder="Kelas 8D" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-slate-700 mb-1">NIS</label>
+                        <input type="text" id="pn-student-nis-input" placeholder="14874..." class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs">
+                    </div>
+                </div>
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+                <button onclick="pn_closeStudentModal()" class="px-4 py-2 text-xs font-semibold text-slate-600">Batal</button>
+                <button onclick="pn_saveStudent()" class="px-4 py-2 bg-indigo-600 text-white text-xs font-bold rounded-xl">Simpan</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL TAMBAH/EDIT KOLOM -->
+    <div id="pn-column-modal" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-50 flex items-center justify-center p-4 hidden">
+        <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl border border-slate-100 space-y-4">
+            <div class="flex justify-between items-center border-b pb-3">
+                <h3 id="pn-column-modal-title" class="font-bold text-slate-900 text-sm">Tambah Jenis Centang</h3>
+                <button onclick="pn_closeColumnModal()"><i data-lucide="x" class="w-4 h-4 text-slate-400"></i></button>
+            </div>
+            <input type="hidden" id="pn-edit-col-id" value="">
+            <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1">Judul Kolom</label>
+                <input type="text" id="pn-column-title-input" placeholder="Contoh: Tugas 1, Lunas SPP..." class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs">
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+                <button onclick="pn_closeColumnModal()" class="px-4 py-2 text-xs font-semibold text-slate-600">Batal</button>
+                <button onclick="pn_saveColumn()" class="px-4 py-2 bg-slate-800 text-white text-xs font-bold rounded-xl">Simpan</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL KONFIRMASI HAPUS KOLOM -->
+    <div id="pn-confirm-modal" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-[60] flex items-center justify-center p-4 hidden">
+        <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl border border-slate-100 space-y-4">
+            <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-full bg-red-50 text-red-600 flex items-center justify-center shrink-0">
+                    <i data-lucide="alert-triangle" class="w-5 h-5"></i>
+                </div>
+                <h3 class="font-bold text-slate-900 text-sm">Hapus Judul Centang</h3>
+            </div>
+            <p id="pn-confirm-modal-msg" class="text-xs text-slate-500"></p>
+            <div class="flex justify-end gap-2 pt-2">
+                <button onclick="pn_closeConfirmModal()" class="px-4 py-2 text-xs font-semibold text-slate-600">Batal</button>
+                <button id="pn-confirm-modal-btn" onclick="" class="px-4 py-2 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-xl">Hapus</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- WADAH POP-UP TENGAH LAYAR - MODUL PENANDA SISWA -->
+    <div id="pn-toast-container" class="fixed inset-0 z-[100] flex items-center justify-center p-4 pointer-events-none"></div>
+
+    <script>
+        let pn_scriptUrl = getSharedScriptUrl();
+
+        let pn_isSummaryHidden = false;
+        try {
+            pn_isSummaryHidden = localStorage.getItem('penanda_summary_hidden') === 'true';
+        } catch (e) {}
+
+        let pn_hiddenColumns = new Set();
+        try {
+            const savedHidden = JSON.parse(localStorage.getItem('penanda_hidden_columns') || '[]');
+            pn_hiddenColumns = new Set(savedHidden);
+        } catch (e) {
+            pn_hiddenColumns = new Set();
+        }
+
+        let pn_columns = [];
+        try {
+            pn_columns = JSON.parse(localStorage.getItem('penanda_columns')) || [
+                { id: 'col_1', title: 'Tugas 1' },
+                { id: 'col_2', title: 'Bawa Buku' }
+            ];
+        } catch (e) {
+            pn_columns = [
+                { id: 'col_1', title: 'Tugas 1' },
+                { id: 'col_2', title: 'Bawa Buku' }
+            ];
+        }
+
+        let pn_students = [];
+        try {
+            pn_students = JSON.parse(localStorage.getItem('penanda_students')) || [];
+        } catch (e) {
+            pn_students = [];
+        }
+
+        document.addEventListener('DOMContentLoaded', () => {
+            document.getElementById('pn-search-input').addEventListener('input', () => {
+                pn_toggleClearSearchBtn();
+                pn_render();
+            });
+            document.getElementById('pn-filter-class').addEventListener('change', pn_render);
+
+            const urlInput = document.getElementById('pn-script-url-input');
+            if (urlInput) urlInput.value = pn_scriptUrl;
+            
+            pn_updateBadge(true, "Cloud Sync Active");
+            
+            pn_fetchFromGoogleSheet();
+            pn_populateClassDropdown();
+            pn_applySummaryVisibility();
+            pn_render();
+            lucide.createIcons();
+        });
+
+        function pn_toggleSidebar() {
+            const sidebar = document.getElementById('pn-sidebar');
+            const isClosed = sidebar.classList.contains('-translate-x-full');
+            if (isClosed) pn_openSidebar();
+            else pn_closeSidebar();
+        }
+
+        function pn_openSidebar() {
+            const sidebar = document.getElementById('pn-sidebar');
+            const overlay = document.getElementById('pn-sidebar-overlay');
+            sidebar.classList.remove('-translate-x-full');
+            overlay.classList.remove('hidden');
+            setTimeout(() => overlay.classList.remove('opacity-0'), 10);
+            lucide.createIcons();
+        }
+
+        function pn_closeSidebar() {
+            const sidebar = document.getElementById('pn-sidebar');
+            const overlay = document.getElementById('pn-sidebar-overlay');
+            sidebar.classList.add('-translate-x-full');
+            overlay.classList.add('opacity-0');
+            setTimeout(() => overlay.classList.add('hidden'), 300);
+        }
+
+        function pn_toggleSummaryHeader() {
+            pn_isSummaryHidden = !pn_isSummaryHidden;
+            try { localStorage.setItem('penanda_summary_hidden', pn_isSummaryHidden.toString()); } catch (e) {}
+            pn_applySummaryVisibility();
+        }
+
+        function pn_applySummaryVisibility() {
+            const header = document.getElementById('pn-summary-header');
+            const hiddenBar = document.getElementById('pn-summary-hidden-bar');
+            if (pn_isSummaryHidden) {
+                header.classList.add('hidden');
+                hiddenBar.classList.remove('hidden');
+            } else {
+                header.classList.remove('hidden');
+                hiddenBar.classList.add('hidden');
+            }
+            lucide.createIcons();
+        }
+
+        function pn_isColumnHidden(col) {
+            return pn_hiddenColumns.has(col.id) || pn_hiddenColumns.has(col.title);
+        }
+
+        function pn_toggleColumnVisibility(colId) {
+            const col = pn_columns.find(c => c.id === colId);
+            const key = col ? col.title : colId;
+
+            if (pn_hiddenColumns.has(colId) || pn_hiddenColumns.has(key)) {
+                pn_hiddenColumns.delete(colId);
+                if (key) pn_hiddenColumns.delete(key);
+            } else {
+                pn_hiddenColumns.add(colId);
+                if (key) pn_hiddenColumns.add(key);
+            }
+
+            try { localStorage.setItem('penanda_hidden_columns', JSON.stringify(Array.from(pn_hiddenColumns))); } catch (e) {}
+            pn_render();
+        }
+
+        function pn_clearSearchInput() {
+            const input = document.getElementById('pn-search-input');
+            input.value = '';
+            pn_toggleClearSearchBtn();
+            pn_render();
+            input.focus();
+        }
+
+        function pn_toggleClearSearchBtn() {
+            const input = document.getElementById('pn-search-input');
+            const btn = document.getElementById('pn-clear-search-btn');
+            if (btn) {
+                if (input.value.trim().length > 0) btn.classList.remove('hidden');
+                else btn.classList.add('hidden');
+            }
+        }
+
+        function pn_saveLocal() {
+            try {
+                localStorage.setItem('penanda_columns', JSON.stringify(pn_columns));
+                localStorage.setItem('penanda_students', JSON.stringify(pn_students));
+            } catch (e) {}
+        }
+
+        function pn_render() {
+            sortStudentsInPlace(pn_students);
+            const searchVal = document.getElementById('pn-search-input').value.toLowerCase().trim();
+            const classVal = document.getElementById('pn-filter-class').value;
+
+            if (classVal === 'NONE') {
+                document.getElementById('pn-counter-info').innerText = '0 Siswa';
+                pn_renderPills([]);
+                pn_renderList([]);
+                lucide.createIcons();
+                return;
+            }
+
+            const filtered = pn_students.filter(s => {
+                const matchSearch = (s.nama && s.nama.toLowerCase().includes(searchVal)) ||
+                                    (s.kelas && s.kelas.toLowerCase().includes(searchVal)) ||
+                                    (s.nis && s.nis.toLowerCase().includes(searchVal));
+                const matchClass = (classVal === 'ALL') || (s.kelas === classVal);
+                return matchSearch && matchClass;
+            });
+
+            document.getElementById('pn-counter-info').innerText = `${filtered.length} Siswa`;
+            pn_renderPills(filtered);
+            pn_renderList(filtered);
+            lucide.createIcons();
+        }
+
+        function pn_renderPills(filteredList) {
+            const container = document.getElementById('pn-column-pills-container');
+            container.innerHTML = pn_columns.map((col, idx) => {
+                const isHidden = pn_isColumnHidden(col);
+                const count = filteredList.reduce((acc, s) => acc + (s.checks && s.checks[col.id] ? 1 : 0), 0);
+                
+                const isFirst = idx === 0;
+                const isLast = idx === pn_columns.length - 1;
+
+                return `
+                    <div class="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-xs font-semibold ${isHidden ? 'opacity-40 bg-slate-100 text-slate-400' : 'text-slate-700'} shadow-2xs transition-all">
+                        <!-- Tombol Geser Kolom Maju/Mundur -->
+                        <div class="flex items-center gap-0.5 border-r border-slate-200 pr-1 mr-0.5">
+                            <button type="button" onclick="pn_moveColumn(${idx}, -1)" ${isFirst ? 'disabled' : ''} title="Geser ke kiri / depan" class="p-0.5 hover:text-indigo-600 disabled:opacity-20 disabled:hover:text-slate-400 cursor-pointer disabled:cursor-not-allowed">
+                                <i data-lucide="chevron-left" class="w-3.5 h-3.5"></i>
+                            </button>
+                            <button type="button" onclick="pn_moveColumn(${idx}, 1)" ${isLast ? 'disabled' : ''} title="Geser ke kanan / belakang" class="p-0.5 hover:text-indigo-600 disabled:opacity-20 disabled:hover:text-slate-400 cursor-pointer disabled:cursor-not-allowed">
+                                <i data-lucide="chevron-right" class="w-3.5 h-3.5"></i>
+                            </button>
+                        </div>
+
+                        <button type="button" onclick="pn_toggleColumnVisibility('${col.id}')" title="${isHidden ? 'Tampilkan centang kolom ini' : 'Sembunyikan centang kolom ini'}" class="p-0.5 hover:text-indigo-600 focus:outline-none flex items-center shrink-0">
+                            <i data-lucide="${isHidden ? 'eye-off' : 'eye'}" class="w-3.5 h-3.5"></i>
+                        </button>
+                        <span class="${isHidden ? 'line-through' : ''}">${pn_escapeHtml(col.title)}</span>
+                        <span class="bg-indigo-50 text-indigo-700 border border-indigo-200 px-1.5 py-0.5 rounded-md text-[10px] font-bold">
+                            ${count}/${filteredList.length}
+                        </span>
+                        <button type="button" onclick="pn_openEditColumnModal('${col.id}')" title="Ubah Judul" class="p-0.5 text-slate-400 hover:text-slate-600">
+                            <i data-lucide="edit-2" class="w-3 h-3"></i>
+                        </button>
+                        <button type="button" onclick="pn_deleteColumn('${col.id}')" title="Hapus Judul" class="p-0.5 text-slate-400 hover:text-red-600">
+                            <i data-lucide="trash-2" class="w-3 h-3"></i>
+                        </button>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        // FUNGSI GESER URUTAN KOLOM PENANDA
+        function pn_moveColumn(index, direction) {
+            const targetIndex = index + direction;
+            if (targetIndex < 0 || targetIndex >= pn_columns.length) return;
+
+            const temp = pn_columns[index];
+            pn_columns[index] = pn_columns[targetIndex];
+            pn_columns[targetIndex] = temp;
+
+            pn_saveLocal();
+            pn_render();
+            pn_syncAllToSheet();
+        }
+
+        function pn_renderList(filteredList) {
+            const list = document.getElementById('pn-student-vertical-list');
+            const classVal = document.getElementById('pn-filter-class').value;
+
+            if (classVal === 'NONE') {
+                list.innerHTML = `
+                    <div class="p-8 text-center text-slate-400">
+                        <i data-lucide="filter" class="w-8 h-8 mx-auto mb-2 text-slate-300"></i>
+                        <p class="text-xs font-semibold text-slate-500">Silakan pilih kelas terlebih dahulu</p>
+                    </div>
+                `;
+                return;
+            }
+
+            if (filteredList.length === 0) {
+                list.innerHTML = `
+                    <div class="p-8 text-center text-slate-400">
+                        <p class="text-xs font-semibold text-slate-500">Tidak ada siswa yang cocok dengan pencarian.</p>
+                    </div>
+                `;
+                return;
+            }
+
+            const visibleColumns = pn_columns.filter(col => !pn_isColumnHidden(col));
+
+            list.innerHTML = filteredList.map((s, idx) => {
+                const buttons = visibleColumns.map(col => {
+                    const isChecked = Boolean(s.checks && s.checks[col.id]);
+                    return `
+                        <button type="button" onclick="pn_toggleCheck('${s.id}', '${col.id}')" 
+                            class="touch-btn inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold select-none cursor-pointer transition-all ${
+                                isChecked ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs' : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                            }">
+                            <div class="w-4 h-4 rounded border flex items-center justify-center shrink-0 ${isChecked ? 'bg-white text-indigo-600 border-white' : 'bg-white border-slate-300'}">
+                                ${isChecked ? '<i data-lucide="check" class="w-3.5 h-3.5 stroke-[3]"></i>' : ''}
+                            </div>
+                            <span class="truncate max-w-[110px]">${pn_escapeHtml(col.title)}</span>
+                        </button>
+                    `;
+                }).join('');
+
+                return `
+                    <div class="p-3 sm:px-4 sm:py-3.5 hover:bg-slate-50/80 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                        <div class="flex items-center gap-2.5 flex-1 min-w-0">
+                            <span class="w-6 h-6 rounded-lg bg-slate-100 text-slate-500 font-bold text-xs flex items-center justify-center shrink-0">
+                                ${idx + 1}
+                            </span>
+                            <div class="min-w-0 flex-1">
+                                <div class="flex items-center gap-2 flex-wrap">
+                                    <h3 class="font-bold text-slate-900 text-xs sm:text-sm leading-tight truncate">${pn_escapeHtml(s.nama)}</h3>
+                                    <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 text-indigo-700 shrink-0">
+                                        ${pn_escapeHtml(s.kelas || 'Umum')}
+                                    </span>
+                                </div>
+                                ${s.nis ? `<p class="text-[10px] text-slate-400 mt-0.5">NIS: ${pn_escapeHtml(s.nis)}</p>` : ''}
+                            </div>
+                        </div>
+                        <div class="flex items-center gap-1.5 overflow-x-auto custom-scrollbar pb-1 sm:pb-0 shrink-0">
+                            ${buttons}
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        async function pn_toggleCheck(studentId, colId) {
+            const student = pn_students.find(s => s.id === studentId);
+            const col = pn_columns.find(c => c.id === colId);
+            if (!student || !col) return;
+
+            if (!student.checks) student.checks = {};
+            student.checks[colId] = !student.checks[colId];
+
+            pn_render();
+            pn_saveLocal();
+
+            if (pn_scriptUrl) {
+                try {
+                    await fetch(pn_scriptUrl, {
+                        method: 'POST',
+                        mode: 'no-cors',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            action: 'updateCheck',
+                            type: 'penanda',
+                            studentId: student.id,
+                            nis: student.nis,
+                            nama: student.nama,
+                            columnTitle: col.title,
+                            isChecked: student.checks[colId]
+                        })
+                    });
+                } catch (e) {
+                    console.error("Sheet Sync error:", e);
+                }
+            }
+        }
+
+        function pn_populateClassDropdown() {
+            const select = document.getElementById('pn-filter-class');
+            const selectedVal = select.value || 'NONE';
+            const classesSet = new Set(pn_students.map(s => s.kelas).filter(Boolean));
+            select.innerHTML = '<option value="NONE">-- Pilih Kelas --</option><option value="ALL">Semua Kelas</option>' + 
+                Array.from(classesSet).sort().map(c => `<option value="${pn_escapeHtml(c)}">${pn_escapeHtml(c)}</option>`).join('');
+            select.value = selectedVal;
+        }
+
+        function pn_openConfigModal() { document.getElementById('pn-config-modal').classList.remove('hidden'); }
+        function pn_closeConfigModal() { document.getElementById('pn-config-modal').classList.add('hidden'); }
+        
+        async function pn_saveConfig() {
+            pn_scriptUrl = document.getElementById('pn-script-url-input').value.trim() || getSharedScriptUrl();
+            nl_scriptUrl = pn_scriptUrl;
+            setSharedScriptUrl(pn_scriptUrl);
+            const nlUrlInput = document.getElementById('nl-script-url-input');
+            if (nlUrlInput) nlUrlInput.value = pn_scriptUrl;
+
+            pn_closeConfigModal();
+            if (pn_scriptUrl) {
+                pn_updateBadge(true, "Cloud Sync Active");
+                await pn_fetchFromGoogleSheet();
+            } else {
+                pn_updateBadge(false, "Disk Mode");
+            }
+        }
+
+        async function pn_fetchFromGoogleSheet() {
+            if (!pn_scriptUrl) return;
+            try {
+                pn_showToast("Memuat Data...", "Sinkronisasi Google Sheets sedang berlangsung", "loading");
+                const res = await fetch(pn_scriptUrl + (pn_scriptUrl.includes('?') ? '&' : '?') + 'type=penanda');
+                const data = await res.json();
+                if (data && data.students && data.students.length > 0) {
+                    pn_columns = data.columns || pn_columns;
+                    pn_students = data.students;
+                    pn_saveLocal();
+                    pn_populateClassDropdown();
+                    pn_render();
+                    pn_showToast("Data Berhasil Dimuat!", "Tabel Penanda Siswa sudah sinkron.", "success");
+                }
+            } catch (err) {
+                console.warn("Fetch from sheet failed, using local fallback", err);
+            }
+        }
+
+        function pn_openAddStudentModal() { document.getElementById('pn-student-modal').classList.remove('hidden'); }
+        function pn_closeStudentModal() { document.getElementById('pn-student-modal').classList.add('hidden'); }
+        
+        function pn_saveStudent() {
+            const nama = document.getElementById('pn-student-name-input').value.trim();
+            const kelas = document.getElementById('pn-student-class-input').value.trim() || 'Kelas 8D';
+            const nis = document.getElementById('pn-student-nis-input').value.trim();
+            if (!nama) return;
+
+            const newStudent = { id: 'stu_' + Date.now(), nis, nama, kelas, checks: {} };
+            pn_students.push(newStudent);
+            sortStudentsInPlace(pn_students);
+            pn_saveLocal();
+            pn_populateClassDropdown();
+            pn_render();
+            pn_closeStudentModal();
+            pn_syncAllToSheet();
+        }
+
+        function pn_openAddColumnModal() {
+            document.getElementById('pn-column-modal-title').innerText = "Tambah Jenis Centang";
+            document.getElementById('pn-edit-col-id').value = "";
+            document.getElementById('pn-column-title-input').value = "";
+            document.getElementById('pn-column-modal').classList.remove('hidden');
+        }
+
+        function pn_openEditColumnModal(id) {
+            const col = pn_columns.find(c => c.id === id);
+            if (!col) return;
+
+            document.getElementById('pn-column-modal-title').innerText = "Ubah Jenis Centang";
+            document.getElementById('pn-edit-col-id').value = col.id;
+            document.getElementById('pn-column-title-input').value = col.title;
+            document.getElementById('pn-column-modal').classList.remove('hidden');
+        }
+
+        function pn_closeColumnModal() { document.getElementById('pn-column-modal').classList.add('hidden'); }
+
+        function pn_saveColumn() {
+            const id = document.getElementById('pn-edit-col-id').value;
+            const title = document.getElementById('pn-column-title-input').value.trim();
+            if (!title) {
+                pn_showToast("Peringatan", "Judul kolom wajib diisi!", "error");
+                return;
+            }
+
+            if (id) {
+                const col = pn_columns.find(c => c.id === id);
+                if (col) col.title = title;
+            } else {
+                pn_columns.push({ id: 'col_' + Date.now(), title });
+            }
+
+            pn_saveLocal();
+            pn_render();
+            pn_closeColumnModal();
+            pn_syncAllToSheet();
+            pn_showToast("Tersimpan!", "Judul centang berhasil diperbarui.", "success");
+        }
+
+        function pn_openConfirmModal(title, message, onConfirm) {
+            document.getElementById('pn-confirm-modal-msg').innerText = message;
+            const btn = document.getElementById('pn-confirm-modal-btn');
+            const newBtn = btn.cloneNode(true);
+            btn.parentNode.replaceChild(newBtn, btn);
+            newBtn.addEventListener('click', () => {
+                pn_closeConfirmModal();
+                onConfirm();
+            });
+            document.getElementById('pn-confirm-modal').classList.remove('hidden');
+        }
+
+        function pn_closeConfirmModal() {
+            document.getElementById('pn-confirm-modal').classList.add('hidden');
+        }
+
+        function pn_deleteColumn(id) {
+            const col = pn_columns.find(c => c.id === id);
+            const colTitle = col ? col.title : 'kolom ini';
+
+            pn_openConfirmModal(
+                "Hapus Judul Centang",
+                `Apakah Anda yakin ingin menghapus kolom "${colTitle}"? Seluruh data centang di kolom ini akan hilang permanen.`,
+                () => {
+                    if (col) {
+                        pn_hiddenColumns.delete(col.id);
+                        pn_hiddenColumns.delete(col.title);
+                    }
+                    pn_columns = pn_columns.filter(c => c.id !== id);
+                    pn_students.forEach(s => {
+                        if (s.checks && s.checks[id] !== undefined) delete s.checks[id];
+                    });
+                    try { localStorage.setItem('penanda_hidden_columns', JSON.stringify(Array.from(pn_hiddenColumns))); } catch (e) {}
+                    pn_saveLocal();
+                    pn_render();
+                    pn_syncAllToSheet();
+                    pn_showToast("Terhapus", "Judul centang berhasil dihapus.", "success");
+                }
+            );
+        }
+
+        async function pn_syncAllToSheet() {
+            if (!pn_scriptUrl) return;
+            try {
+                await fetch(pn_scriptUrl, {
+                    method: 'POST',
+                    mode: 'no-cors',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action: 'syncAll', type: 'penanda', columns: pn_columns, students: pn_students })
+                });
+            } catch (e) {
+                console.error(e);
+            }
+        }
+
+        function pn_exportToExcel() {
+            const exportData = pn_students.map((s, idx) => {
+                const row = { "No": idx + 1, "Kelas": s.kelas || "", "NIS": s.nis || "", "Nama Siswa": s.nama || "" };
+                pn_columns.forEach(col => { row[col.title] = (s.checks && s.checks[col.id]) ? "YA" : "TIDAK"; });
+                return row;
+            });
+            const ws = XLSX.utils.json_to_sheet(exportData);
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, "Penanda");
+            XLSX.writeFile(wb, `Penanda_Siswa_${new Date().toISOString().slice(0,10)}.xlsx`);
+        }
+
+        function pn_updateBadge(isOnline, text) {
+            const badge = document.getElementById('pn-sync-status-badge');
+            badge.className = isOnline ? 
+                "inline-flex items-center gap-1 text-[10px] font-bold bg-emerald-50 text-emerald-700 px-2 py-0.5 rounded-full border border-emerald-200" :
+                "inline-flex items-center gap-1 text-[10px] font-bold bg-amber-50 text-amber-700 px-2 py-0.5 rounded-full border border-amber-200";
+            badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full ${isOnline ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}"></span> ${text}`;
+        }
+
+        // FUNGSI POP-UP TENGAH LAYAR
+        function pn_showToast(title, desc = '', type = 'info') {
+            const container = document.getElementById('pn-toast-container');
+            if (!container) return;
+
+            let icon = 'info';
+            let iconBg = 'bg-blue-100 text-blue-600';
+            let borderStyle = 'border-slate-200';
+
+            if (type === 'success') {
+                icon = 'check-circle-2';
+                iconBg = 'bg-emerald-100 text-emerald-600';
+                borderStyle = 'border-emerald-200';
+            } else if (type === 'error') {
+                icon = 'alert-triangle';
+                iconBg = 'bg-rose-100 text-rose-600';
+                borderStyle = 'border-rose-200';
+            } else if (type === 'loading') {
+                icon = 'loader-2';
+                iconBg = 'bg-indigo-100 text-indigo-600';
+                borderStyle = 'border-indigo-200';
+            }
+
+            const toast = document.createElement('div');
+            toast.className = `pointer-events-auto bg-white/95 border ${borderStyle} rounded-3xl p-6 shadow-2xl backdrop-blur-md max-w-sm w-full flex flex-col items-center text-center space-y-3 transition-all duration-300 transform scale-90 opacity-0`;
+            
+            toast.innerHTML = `
+                <div class="w-14 h-14 rounded-2xl ${iconBg} flex items-center justify-center shadow-inner">
+                    <i data-lucide="${icon}" class="w-7 h-7 ${type === 'loading' ? 'animate-spin' : ''}"></i>
+                </div>
+                <div class="space-y-1">
+                    <h4 class="text-base font-extrabold text-slate-900">${title}</h4>
+                    ${desc ? `<p class="text-xs text-slate-500 font-medium leading-relaxed">${desc}</p>` : ''}
+                </div>
+            `;
+
+            container.appendChild(toast);
+            if (window.lucide) lucide.createIcons();
+
+            requestAnimationFrame(() => {
+                toast.classList.remove('scale-90', 'opacity-0');
+                toast.classList.add('scale-100', 'opacity-100');
+            });
+
+            setTimeout(() => {
+                toast.classList.remove('scale-100', 'opacity-100');
+                toast.classList.add('scale-90', 'opacity-0');
+                setTimeout(() => toast.remove(), 300);
+            }, type === 'loading' ? 2000 : 3000);
+        }
+
+        function pn_escapeHtml(str) {
+            return String(str || '').replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        }
+    </script>
+    </div>
+
+    <!-- =========================================================
+         MODUL: INPUT NILAI
+    ========================================================== -->
+    <div id="view-nilai" class="app-view min-h-screen w-full flex-col text-slate-800 relative">
+
+    <header class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-xs">
+        <div class="max-w-7xl mx-auto px-3 sm:px-6 py-3 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+            <div class="flex items-center justify-between">
+                <div class="flex items-center gap-2.5">
+                    <div class="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-md shadow-indigo-200 shrink-0">
+                        <i data-lucide="calculator" class="w-5 h-5"></i>
+                    </div>
+                    <div>
+                        <div class="flex items-center gap-2">
+                            <h1 class="font-bold text-slate-900 text-base sm:text-lg leading-tight">Input Nilai Siswa</h1>
+                            <span id="nl-sync-status-badge" class="inline-flex items-center gap-1 text-[10px] font-bold bg-amber-50 text-amber-700 px-2 py-0.5 rounded-full border border-amber-200">
+                                <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span> Disk Mode
+                            </span>
+                        </div>
+                        <p class="text-[11px] text-slate-500 font-medium hidden sm:block">Sinkron ke Sheet "Input Nilai" & Fast Copy</p>
+                    </div>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-2">
+                <button onclick="showView('landing')" title="Kembali ke Menu Utama" class="inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-100 active:scale-95 text-slate-700 text-xs font-semibold rounded-xl border border-slate-200 shadow-xs transition-all min-h-[40px]">
+                    <i data-lucide="home" class="w-4 h-4"></i>
+                    <span class="hidden sm:inline">Menu Utama</span>
+                </button>
+
+                <button onclick="nl_openCopyModal('all')" class="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white text-xs font-semibold rounded-xl shadow-xs transition-all min-h-[40px]">
+                    <i data-lucide="copy" class="w-4 h-4"></i>
+                    <span class="truncate">Copy Hasil Nilai</span>
+                </button>
+
+                <button onclick="nl_toggleSidebar(true)" class="inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-slate-800 hover:bg-slate-900 active:scale-95 text-white text-xs font-semibold rounded-xl shadow-xs transition-all min-h-[40px]">
+                    <i data-lucide="menu" class="w-4 h-4"></i>
+                    <span class="hidden sm:inline">Menu</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <main class="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-3 sm:py-5 space-y-3">
+        <div class="bg-white p-3 rounded-2xl border border-slate-200 shadow-xs flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
+            <div class="flex items-center gap-2 flex-1">
+                <div class="relative flex-1">
+                    <i data-lucide="search" class="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"></i>
+                    <input type="text" id="nl-search-input" placeholder="Cari nama, kelas, NIS..." 
+                        class="w-full pl-9 pr-8 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                    <button type="button" id="nl-clear-search-btn" onclick="nl_clearSearchInput()" title="Hapus pencarian" class="hidden absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 focus:outline-none p-0.5 rounded-full hover:bg-slate-200 transition-all">
+                        <i data-lucide="x" class="w-3.5 h-3.5"></i>
+                    </button>
+                </div>
+
+                <select id="nl-filter-class" class="px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none shrink-0">
+                    <option value="NONE">-- Pilih Kelas --</option>
+                    <option value="ALL">Semua Kelas</option>
+                </select>
+            </div>
+
+            <div class="flex items-center justify-between sm:justify-end gap-2 border-t sm:border-t-0 pt-2 sm:pt-0 border-slate-100">
+                <span id="nl-counter-info" class="bg-indigo-50 text-indigo-700 px-2.5 py-1 rounded-lg text-xs font-bold">0 Siswa</span>
+                <button type="button" id="nl-note-toggle-btn" onclick="nl_toggleNotes()" title="Tampilkan / sembunyikan kolom catatan" class="text-xs font-semibold flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"></button>
+                <button type="button" id="nl-pad-mode-btn" onclick="nl_togglePadMode()" title="Ketuk kotak nilai dengan pen untuk menulis angka. Jika stylus Anda terbaca sebagai jari, ubah ke 'Pen + jari'." class="text-xs font-semibold flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"></button>
+                <button onclick="nl_fetchFromGoogleSheet()" title="Tarik data terbaru dari Sheet" class="text-xs text-indigo-600 hover:text-indigo-800 font-semibold flex items-center gap-1">
+                    <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> Refresh Sheet
+                </button>
+            </div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden flex flex-col">
+            <div class="bg-slate-50 px-3 sm:px-4 py-2.5 border-b border-slate-200 flex items-center justify-between gap-2 overflow-x-auto custom-scrollbar">
+                <span class="text-xs font-bold text-slate-500 uppercase shrink-0">Kolom Nilai & Rata-Rata:</span>
+                <div id="nl-column-pills-container" class="flex items-center gap-1.5 shrink-0"></div>
+            </div>
+
+            <div id="nl-ink-tabs" class="px-3 sm:px-4 py-2 border-b border-slate-100 flex items-center gap-1.5 overflow-x-auto custom-scrollbar"></div>
+
+            <div id="nl-student-vertical-list" class="divide-y divide-slate-100"></div>
+        </div>
+    </main>
+
+    <!-- MODAL COPY HASIL NILAI -->
+    <div id="nl-copy-modal" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-50 flex items-center justify-center p-4 hidden">
+        <div class="bg-white rounded-2xl max-w-lg w-full p-5 shadow-2xl border border-slate-100 space-y-4">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+                <h3 class="font-bold text-slate-900 text-sm flex items-center gap-2">
+                    <i data-lucide="copy" class="w-4 h-4 text-emerald-600"></i>
+                    <span>Copy Hasil Nilai</span>
+                </h3>
+                <button onclick="nl_closeCopyModal()" class="text-slate-400 hover:text-slate-600"><i data-lucide="x" class="w-4 h-4"></i></button>
+            </div>
+            
+            <div class="space-y-3">
+                <div>
+                    <label class="block text-[10px] font-bold text-slate-500 uppercase mb-1">Format Output</label>
+                    <div class="flex gap-2">
+                        <button onclick="nl_switchCopyFormat('excel')" id="nl-btn-format-excel" class="flex-1 py-1.5 px-3 rounded-xl text-xs font-bold border transition-all bg-emerald-600 text-white border-emerald-600">
+                            Format Excel / Sheet
+                        </button>
+                        <button onclick="nl_switchCopyFormat('wa')" id="nl-btn-format-wa" class="flex-1 py-1.5 px-3 rounded-xl text-xs font-bold border transition-all bg-slate-100 text-slate-600 border-slate-200">
+                            Format Teks / WA
+                        </button>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div>
+                        <label class="block text-[10px] font-bold text-slate-500 uppercase mb-1">Isi Data yang Di-copy</label>
+                        <select id="nl-copy-mode-select" onchange="nl_updateCopySettings()" class="w-full px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                            <option value="full">Lengkap (Identitas + Nilai)</option>
+                            <option value="values_only">Hanya Nilai Angka Saja</option>
+                        </select>
+                    </div>
+
+                    <div>
+                        <label class="block text-[10px] font-bold text-slate-500 uppercase mb-1">Pilih Judul Nilai</label>
+                        <select id="nl-copy-column-select" onchange="nl_updateCopySettings()" class="w-full px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                            <option value="all">Semua Judul Nilai</option>
+                            <option value="avg">Rata-Rata Saja</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div>
+                    <textarea id="nl-copy-preview-text" readonly rows="7" class="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono focus:outline-none custom-scrollbar"></textarea>
+                    <p id="nl-copy-hint-text" class="text-[11px] text-slate-400 mt-1">Tekan tombol di bawah untuk menyalin ke clipboard.</p>
+                </div>
+            </div>
+
+            <div class="flex items-center justify-end gap-2 pt-2">
+                <button onclick="nl_closeCopyModal()" class="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl">Tutup</button>
+                <button onclick="nl_execCopyText()" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-xs flex items-center gap-1.5">
+                    <i data-lucide="clipboard" class="w-4 h-4"></i> Copy Sekarang
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL CONNECT GOOGLE SHEET -->
+    <div id="nl-config-modal" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-50 flex items-center justify-center p-4 hidden">
+        <div class="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl border border-slate-100 space-y-4">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+                <h3 class="font-bold text-slate-900 text-sm flex items-center gap-2">
+                    <i data-lucide="link" class="w-4 h-4 text-indigo-600"></i>
+                    <span>Hubungkan ke Google Sheets</span>
+                </h3>
+                <button onclick="nl_closeConfigModal()"><i data-lucide="x" class="w-4 h-4 text-slate-400"></i></button>
+            </div>
+            <div class="space-y-3">
+                <div>
+                    <label class="block text-xs font-bold text-slate-700 mb-1">URL Web App Google Apps Script</label>
+                    <input type="url" id="nl-script-url-input" placeholder="https://script.google.com/macros/s/.../exec" 
+                        class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-indigo-500">
+                </div>
+            </div>
+            <div class="flex items-center justify-end gap-2 pt-2">
+                <button onclick="nl_closeConfigModal()" class="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl">Batal</button>
+                <button onclick="nl_saveConfig()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl shadow-xs">Simpan & Sync</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL TAMBAH / EDIT SISWA -->
+    <div id="nl-student-modal" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-50 flex items-center justify-center p-4 hidden">
+        <div class="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl border border-slate-100 space-y-4">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+                <h3 id="nl-student-modal-title" class="font-bold text-slate-900 text-sm">Tambah Siswa Baru</h3>
+                <button onclick="nl_closeStudentModal()"><i data-lucide="x" class="w-4 h-4 text-slate-400"></i></button>
+            </div>
+            <input type="hidden" id="nl-edit-student-id">
+            <div class="space-y-3">
+                <div>
+                    <label class="block text-xs font-bold text-slate-700 mb-1">Nama Siswa *</label>
+                    <input type="text" id="nl-student-name-input" placeholder="Ahmad Nuriel" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs">
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                    <div>
+                        <label class="block text-xs font-bold text-slate-700 mb-1">Kelas</label>
+                        <input type="text" id="nl-student-class-input" placeholder="Kelas 8D" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-slate-700 mb-1">NIS</label>
+                        <input type="text" id="nl-student-nis-input" placeholder="14782..." class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs">
+                    </div>
+                </div>
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+                <button onclick="nl_closeStudentModal()" class="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl">Batal</button>
+                <button onclick="nl_saveStudent()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl shadow-xs">Simpan</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL TAMBAH / EDIT JUDUL NILAI -->
+    <div id="nl-column-modal" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-50 flex items-center justify-center p-4 hidden">
+        <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl border border-slate-100 space-y-4">
+            <div class="flex justify-between items-center border-b pb-3">
+                <h3 id="nl-column-modal-title" class="font-bold text-slate-900 text-sm">Tambah Judul Nilai</h3>
+                <button onclick="nl_closeColumnModal()"><i data-lucide="x" class="w-4 h-4 text-slate-400"></i></button>
+            </div>
+            <input type="hidden" id="nl-edit-col-id">
+            <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1">Judul Kolom Nilai</label>
+                <input type="text" id="nl-column-title-input" placeholder="Contoh: Tugas 1, UH 1, PTS..." class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs">
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+                <button onclick="nl_closeColumnModal()" class="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl">Batal</button>
+                <button onclick="nl_saveColumn()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl shadow-xs">Simpan</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL KONFIRMASI -->
+    <div id="nl-confirm-modal" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-50 flex items-center justify-center p-4 hidden">
+        <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl border border-slate-100 space-y-4">
+            <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+                    <i data-lucide="alert-triangle" class="w-5 h-5"></i>
+                </div>
+                <div>
+                    <h3 id="nl-confirm-modal-title" class="font-bold text-slate-900 text-sm">Konfirmasi</h3>
+                    <p id="nl-confirm-modal-msg" class="text-xs text-slate-500 mt-0.5 leading-relaxed">Apakah Anda yakin?</p>
+                </div>
+            </div>
+            <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button onclick="nl_closeConfirmModal()" class="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl">Batal</button>
+                <button id="nl-confirm-modal-btn" onclick="nl_executeConfirmAction()" class="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl shadow-xs transition-all">Ya, Lanjutkan</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- EDITOR CATATAN (LAYAR BESAR) -->
+    <div id="nl-note-modal" class="hidden fixed inset-0 z-[92] bg-slate-100 flex flex-col items-center">
+        <div class="w-full max-w-[1500px] flex items-center justify-between gap-3 px-3 py-2.5">
+            <div class="min-w-0">
+                <h3 id="nl-note-title" class="font-extrabold text-slate-900 text-base sm:text-lg truncate"></h3>
+                <p id="nl-note-sub" class="text-xs text-indigo-600 font-bold"></p>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+                <button type="button" onclick="nl_noteUndo()" class="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-600 hover:bg-slate-50 inline-flex items-center gap-1"><i data-lucide="undo-2" class="w-4 h-4"></i> Urungkan</button>
+                <button type="button" onclick="nl_noteClear()" class="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-600 hover:bg-slate-50 inline-flex items-center gap-1"><i data-lucide="eraser" class="w-4 h-4"></i> Hapus</button>
+                <button type="button" onclick="nl_closeNote()" class="px-4 py-2.5 rounded-xl bg-indigo-600 text-xs font-bold text-white hover:bg-indigo-700">Selesai</button>
+            </div>
+        </div>
+        <div class="flex-1 w-full flex items-center justify-center px-3 pb-3">
+            <div id="nl-note-wrap" class="relative rounded-2xl border-2 border-slate-300 shadow-lg overflow-hidden">
+                <canvas id="nl-note-canvas"></canvas>
+                <span id="nl-note-hint" class="absolute inset-0 flex items-center justify-center text-base font-semibold text-slate-300 pointer-events-none">Tulis catatan di sini dengan pen</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- KERTAS TULIS NILAI (STYLUS) -->
+    <div id="nl-pad-modal" class="hidden fixed inset-0 z-[90] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-3">
+        <div class="bg-white rounded-3xl shadow-2xl w-full max-w-2xl p-4 sm:p-5 space-y-3">
+            <div class="flex items-start justify-between gap-3">
+                <div class="min-w-0">
+                    <h3 id="nl-pad-title" class="font-extrabold text-slate-900 text-base sm:text-lg truncate"></h3>
+                    <p id="nl-pad-sub" class="text-xs text-slate-500 font-semibold"></p>
+                    <p id="nl-pad-current" class="text-[11px] text-slate-400"></p>
+                </div>
+                <button type="button" onclick="nl_closePad()" class="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg" title="Batal"><i data-lucide="x" class="w-5 h-5"></i></button>
+            </div>
+
+            <div class="flex items-center gap-3 flex-wrap">
+                <div id="nl-pad-value" class="min-w-[110px] h-16 px-4 rounded-2xl bg-indigo-50 border-2 border-indigo-200 text-4xl font-extrabold text-indigo-700 flex items-center justify-center">-</div>
+                <div class="flex-1 min-w-0">
+                    <p id="nl-pad-status" class="text-xs font-semibold text-slate-500">Tulis angka dengan pen, contoh: 80 atau 100</p>
+                    <div id="nl-pad-chips" class="flex flex-wrap gap-1.5 mt-1.5"></div>
+                </div>
+            </div>
+
+            <div id="nl-pad-wrap" class="relative w-full h-52 sm:h-64 rounded-2xl border-2 border-dashed border-slate-300 overflow-hidden">
+                <canvas id="nl-pad-canvas"></canvas>
+                <span id="nl-pad-hint" class="absolute inset-0 flex items-center justify-center text-sm font-semibold text-slate-300 pointer-events-none">Tulis nilai di sini</span>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                    <button type="button" onclick="nl_padUndo()" class="px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50 inline-flex items-center gap-1"><i data-lucide="undo-2" class="w-4 h-4"></i> Urungkan</button>
+                    <button type="button" onclick="nl_padClear()" class="px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50 inline-flex items-center gap-1"><i data-lucide="eraser" class="w-4 h-4"></i> Hapus</button>
+                    <button type="button" onclick="nl_padManual()" class="px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50 inline-flex items-center gap-1"><i data-lucide="keyboard" class="w-4 h-4"></i> Ketik</button>
+                </div>
+                <div class="flex items-center gap-2">
+                    <button type="button" onclick="nl_padCommit(false)" class="px-4 py-2.5 rounded-xl bg-slate-100 text-xs font-bold text-slate-700 hover:bg-slate-200">Simpan</button>
+                    <button type="button" onclick="nl_padCommit(true)" class="px-4 py-2.5 rounded-xl bg-indigo-600 text-xs font-bold text-white hover:bg-indigo-700">Simpan &amp; Lanjut</button>
+                </div>
+            </div>
+
+            <label class="flex items-center gap-2 text-[11px] text-slate-500 font-medium cursor-pointer">
+                <input type="checkbox" id="nl-pad-auto" onchange="nl_padToggleAuto(this.checked)" class="rounded">
+                Simpan &amp; lanjut otomatis begitu tulisan terbaca (jeda 1 detik)
+            </label>
+        </div>
+    </div>
+
+    <!-- WADAH POP-UP TENGAH LAYAR - MODUL INPUT NILAI -->
+    <div id="nl-toast-container" class="fixed inset-0 z-[100] flex items-center justify-center p-4 pointer-events-none"></div>
+
+    <!-- SIDEBAR DRAWER -->
+    <div id="nl-sidebar-drawer" class="fixed inset-0 z-50 pointer-events-none">
+        <div id="nl-sidebar-backdrop" onclick="nl_toggleSidebar(false)" class="absolute inset-0 bg-slate-900/40 backdrop-blur-xs opacity-0 transition-opacity duration-300 pointer-events-none"></div>
+        <div id="nl-sidebar-panel" class="absolute top-0 left-0 h-full w-80 max-w-[85vw] bg-white shadow-2xl border-r border-slate-200 transform -translate-x-full transition-transform duration-300 ease-in-out flex flex-col justify-between p-5 pointer-events-auto">
+            <div class="space-y-6">
+                <div class="flex items-center justify-between pb-3 border-b border-slate-100">
+                    <div class="flex items-center gap-2">
+                        <div class="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center font-bold">
+                            <i data-lucide="sliders" class="w-4 h-4"></i>
+                        </div>
+                        <h2 class="font-bold text-slate-900 text-sm">Menu & Kelola</h2>
+                    </div>
+                    <button onclick="nl_toggleSidebar(false)" class="p-1 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 transition-all">
+                        <i data-lucide="x" class="w-5 h-5"></i>
+                    </button>
+                </div>
+
+                <div class="space-y-4">
+                    <div>
+                        <span class="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">Kelola Data Nilai</span>
+                        <div class="space-y-2">
+                            <button onclick="nl_openAddColumnModal(); nl_toggleSidebar(false);" class="w-full flex items-center gap-3 px-3.5 py-2.5 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-semibold rounded-xl border border-slate-200/80 transition-all text-left">
+                                <i data-lucide="plus-circle" class="w-4 h-4 text-indigo-600 shrink-0"></i>
+                                <span>+ Tambah Judul Nilai</span>
+                            </button>
+                            <button onclick="nl_openAddStudentModal(); nl_toggleSidebar(false);" class="w-full flex items-center gap-3 px-3.5 py-2.5 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-semibold rounded-xl border border-slate-200/80 transition-all text-left">
+                                <i data-lucide="user-plus" class="w-4 h-4 text-indigo-600 shrink-0"></i>
+                                <span>+ Tambah Siswa</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div>
+                        <span class="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">Integrasi & File</span>
+                        <div class="space-y-2">
+                            <button onclick="nl_openConfigModal(); nl_toggleSidebar(false);" class="w-full flex items-center gap-3 px-3.5 py-2.5 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-semibold rounded-xl border border-slate-200/80 transition-all text-left">
+                                <i data-lucide="link-2" class="w-4 h-4 text-indigo-600 shrink-0"></i>
+                                <span>Connect Google Sheet</span>
+                            </button>
+                            <button onclick="nl_exportToExcel(); nl_toggleSidebar(false);" class="w-full flex items-center gap-3 px-3.5 py-2.5 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-semibold rounded-xl border border-slate-200/80 transition-all text-left">
+                                <i data-lucide="download" class="w-4 h-4 text-emerald-600 shrink-0"></i>
+                                <span>Export ke Excel (.xlsx)</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="pt-4 border-t border-slate-100 text-center">
+                <p class="text-[11px] text-slate-400">Aplikasi Input Nilai Siswa v2.0</p>
+                <p class="text-[10px] text-slate-300 mt-0.5">Disinkronkan ke Google Sheets</p>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let nl_scriptUrl = getSharedScriptUrl();
+        let nl_gradeSyncTimers = {};
+        
+        let nl_hiddenColumns = new Set(JSON.parse(localStorage.getItem('input_nilai_hidden_columns') || '[]'));
+        let nl_copyFormat = 'excel';
+        let nl_copyMode = 'full';
+        let nl_copyColumnFilter = 'all';
+        let nl_pendingConfirmAction = null;
+
+        let nl_gradeColumns = JSON.parse(localStorage.getItem('input_nilai_columns')) || [
+            { id: 'col_1', title: 'Tugas 1' },
+            { id: 'col_2', title: 'UH 1' },
+            { id: 'col_3', title: 'PTS' }
+        ];
+
+        let nl_students = JSON.parse(localStorage.getItem('input_nilai_students')) || [];
+
+        document.addEventListener('DOMContentLoaded', () => {
+            document.getElementById('nl-search-input').addEventListener('input', () => {
+                nl_toggleClearSearchBtn();
+                nl_render();
+            });
+            document.getElementById('nl-filter-class').addEventListener('change', nl_render);
+
+            document.getElementById('nl-script-url-input').value = nl_scriptUrl;
+            nl_updateBadge(true, "Cloud Sync Active");
+
+            nl_fetchFromGoogleSheet();
+            nl_populateClassDropdown();
+            nl_render();
+            lucide.createIcons();
+        });
+
+        function nl_toggleSidebar(show) {
+            const drawer = document.getElementById('nl-sidebar-drawer');
+            const backdrop = document.getElementById('nl-sidebar-backdrop');
+            const panel = document.getElementById('nl-sidebar-panel');
+            if (!drawer || !backdrop || !panel) return;
+            
+            const isVisible = drawer.classList.contains('active');
+            const shouldShow = show !== undefined ? show : !isVisible;
+
+            if (shouldShow) {
+                drawer.classList.add('active');
+                drawer.classList.remove('pointer-events-none');
+                backdrop.classList.add('opacity-100', 'pointer-events-auto');
+                backdrop.classList.remove('opacity-0', 'pointer-events-none');
+                panel.classList.remove('-translate-x-full');
+            } else {
+                drawer.classList.remove('active');
+                backdrop.classList.add('opacity-0', 'pointer-events-none');
+                backdrop.classList.remove('opacity-100', 'pointer-events-auto');
+                panel.classList.add('-translate-x-full');
+                setTimeout(() => {
+                    if (!drawer.classList.contains('active')) {
+                        drawer.classList.add('pointer-events-none');
+                    }
+                }, 300);
+            }
+        }
+
+        function nl_saveLocal() {
+            localStorage.setItem('input_nilai_columns', JSON.stringify(nl_gradeColumns));
+            localStorage.setItem('input_nilai_students', JSON.stringify(nl_students));
+        }
+
+        function nl_clearSearchInput() {
+            const input = document.getElementById('nl-search-input');
+            input.value = '';
+            nl_toggleClearSearchBtn();
+            nl_render();
+            input.focus();
+        }
+
+        function nl_toggleClearSearchBtn() {
+            const input = document.getElementById('nl-search-input');
+            const btn = document.getElementById('nl-clear-search-btn');
+            if (btn) {
+                if (input.value.trim().length > 0) btn.classList.remove('hidden');
+                else btn.classList.add('hidden');
+            }
+        }
+
+        function nl_getFilteredStudents() {
+            const searchVal = (document.getElementById('nl-search-input')?.value || '').toLowerCase().trim();
+            const classVal = document.getElementById('nl-filter-class')?.value || 'NONE';
+
+            if (classVal === 'NONE') return [];
+
+            return nl_students.filter(s => {
+                const matchSearch = (s.nama && s.nama.toLowerCase().includes(searchVal)) ||
+                                    (s.kelas && s.kelas.toLowerCase().includes(searchVal)) ||
+                                    (s.nis && s.nis.toLowerCase().includes(searchVal));
+                const matchClass = (classVal === 'ALL') || (s.kelas === classVal);
+                return matchSearch && matchClass;
+            });
+        }
+
+        function nl_render() {
+            sortStudentsInPlace(nl_students);
+            const classVal = document.getElementById('nl-filter-class').value;
+            const filtered = nl_getFilteredStudents();
+
+            document.getElementById('nl-counter-info').innerText = `${filtered.length} Siswa`;
+            nl_renderPills(filtered);
+            nl_renderList(filtered, classVal);
+            lucide.createIcons();
+            nl_updatePadModeBtn();
+            nl_renderInkTabs();
+            nl_applyNotesVisibility(false);
+            nl_initInkCanvases();
+        }
+
+        function nl_renderPills(filteredList) {
+            const container = document.getElementById('nl-column-pills-container');
+            const pillsHtml = nl_gradeColumns.map(col => {
+                const isHidden = nl_hiddenColumns.has(col.title);
+                
+                let totalScore = 0;
+                let scoredCount = 0;
+                filteredList.forEach(s => {
+                    const val = parseFloat(s.grades ? s.grades[col.id] : null);
+                    if (!isNaN(val)) {
+                        totalScore += val;
+                        scoredCount++;
+                    }
+                });
+                const avg = scoredCount > 0 ? (totalScore / scoredCount).toFixed(1) : '-';
+
+                return `
+                    <div class="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-xs font-semibold ${isHidden ? 'opacity-40 bg-slate-100 text-slate-400' : 'text-slate-700'} shadow-2xs transition-all">
+                        <button type="button" onclick="nl_toggleColumnVisibility('${nl_escapeHtml(col.title)}')" title="${isHidden ? 'Tampilkan kolom ini' : 'Sembunyikan kolom ini'}" class="p-0.5 hover:text-indigo-600 focus:outline-none flex items-center shrink-0">
+                            <i data-lucide="${isHidden ? 'eye-off' : 'eye'}" class="w-3.5 h-3.5"></i>
+                        </button>
+                        <span onclick="nl_setInkColumn('${col.id}')" title="Tampilkan catatan tulisan untuk judul ini" class="cursor-pointer ${isHidden ? 'line-through' : ''} ${(!isHidden && col.title === nl_activeInkTitle()) ? 'text-indigo-700 underline decoration-2 underline-offset-4' : ''}">${nl_escapeHtml(col.title)}</span>
+                        <span class="bg-indigo-50 text-indigo-700 border border-indigo-200 px-1.5 py-0.5 rounded-md text-[10px] font-bold" title="Rata-rata Nilai">
+                            RATA: ${avg}
+                        </span>
+                        <button type="button" onclick="nl_openCopyModal('${col.id}')" title="Copy Nilai Kolom Ini Saja" class="p-0.5 text-emerald-600 hover:text-emerald-800 focus:outline-none">
+                            <i data-lucide="copy" class="w-3 h-3"></i>
+                        </button>
+                        <button type="button" onclick="nl_clearColumnGrades('${col.id}')" title="Kosongkan Semua Nilai Kolom Ini" class="p-0.5 text-amber-600 hover:text-amber-800 focus:outline-none">
+                            <i data-lucide="eraser" class="w-3 h-3"></i>
+                        </button>
+                        <button type="button" onclick="nl_openEditColumnModal('${col.id}')" title="Ubah Judul" class="p-0.5 text-slate-400 hover:text-slate-600">
+                            <i data-lucide="edit-2" class="w-3 h-3"></i>
+                        </button>
+                        <button type="button" onclick="nl_deleteColumn('${col.id}')" title="Hapus Judul" class="p-0.5 text-slate-400 hover:text-red-600">
+                            <i data-lucide="trash-2" class="w-3 h-3"></i>
+                        </button>
+                    </div>
+                `;
+            }).join('');
+
+            const avgPillHtml = `
+                <div class="inline-flex items-center gap-1.5 px-2.5 py-1 bg-indigo-50 border border-indigo-200 rounded-lg text-xs font-bold text-indigo-700 shadow-2xs transition-all">
+                    <span>Rata-Rata Siswa</span>
+                    <button type="button" onclick="nl_openCopyModal('avg')" title="Copy Nilai Rata-Rata Saja" class="p-0.5 text-indigo-600 hover:text-indigo-800 focus:outline-none">
+                        <i data-lucide="copy" class="w-3 h-3"></i>
+                    </button>
+                </div>
+            `;
+
+            container.innerHTML = pillsHtml + avgPillHtml;
+        }
+
+        function nl_renderList(filteredList, classVal) {
+            const list = document.getElementById('nl-student-vertical-list');
+
+            if (classVal === 'NONE') {
+                list.innerHTML = `
+                    <div class="p-8 text-center text-slate-400">
+                        <i data-lucide="filter" class="w-8 h-8 mx-auto mb-2 text-slate-300"></i>
+                        <p class="text-xs font-semibold text-slate-500">Silakan pilih kelas terlebih dahulu</p>
+                    </div>
+                `;
+                return;
+            }
+
+            if (filteredList.length === 0) {
+                list.innerHTML = `
+                    <div class="p-8 text-center text-slate-400">
+                        <p class="text-xs font-semibold text-slate-500">Tidak ada siswa yang cocok dengan pencarian.</p>
+                    </div>
+                `;
+                return;
+            }
+
+            const visibleColumns = nl_gradeColumns.filter(col => !nl_hiddenColumns.has(col.title));
+
+            list.innerHTML = filteredList.map((s, idx) => {
+                let totalScore = 0;
+                let countScore = 0;
+
+                const inputsHtml = visibleColumns.map((col, cIdx) => {
+                    const scoreVal = (s.grades && s.grades[col.id] !== undefined) ? s.grades[col.id] : '';
+                    if (scoreVal !== '') {
+                        const num = parseFloat(scoreVal);
+                        if (!isNaN(num)) { totalScore += num; countScore++; }
+                    }
+
+                    return `
+                        <div class="flex flex-col items-center gap-1 shrink-0">
+                            <span class="text-[10px] sm:text-xs font-bold text-slate-500 uppercase truncate max-w-[80px] sm:max-w-[112px]">${nl_escapeHtml(col.title)}</span>
+                            <input type="text" readonly inputmode="none" pattern="[0-9]*[.,]?[0-9]*" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="next"
+                                value="${nl_escapeHtml(scoreVal)}" 
+                                placeholder="0" 
+                                data-stu-idx="${idx}"
+                                data-col-idx="${cIdx}"
+                                data-stu-id="${s.id}"
+                                data-col-id="${col.id}"
+                                onpointerdown="nl_gradePointerDown(event, this)"
+                                onclick="nl_gradeClick(event, this)"
+                                onfocus="this.select(); nl_setInkColumn('${col.id}')"
+                                onkeydown="nl_handleGradeKeyDown(event, ${idx}, ${cIdx})"
+                                oninput="nl_updateGrade('${s.id}', '${col.id}', nl_sanitizeGradeInput(this))"
+                                onblur="nl_flushGradeSync('${s.id}', '${col.id}', this.value)"
+                                class="nl-grade-input cursor-pointer w-20 sm:w-28 h-14 sm:h-[72px] px-2 bg-slate-50 border-2 border-slate-300 rounded-2xl text-xl sm:text-3xl font-bold text-center text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all">
+                        </div>
+                    `;
+                }).join('');
+
+                const avg = countScore > 0 ? (totalScore / countScore).toFixed(1) : '-';
+
+                return `
+                    <div class="p-3 sm:px-4 sm:py-3.5 hover:bg-slate-50/80 transition-colors flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                        <div class="flex items-center gap-2.5 flex-1 min-w-0 lg:flex-none lg:w-56 xl:w-64">
+                            <span class="w-6 h-6 rounded-lg bg-slate-100 text-slate-500 font-bold text-xs flex items-center justify-center shrink-0">
+                                ${idx + 1}
+                            </span>
+                            <div class="min-w-0 flex-1">
+                                <div class="flex items-center gap-2 flex-wrap">
+                                    <h3 class="font-bold text-slate-900 text-xs sm:text-sm leading-tight truncate">${nl_escapeHtml(s.nama)}</h3>
+                                    <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 text-indigo-700 shrink-0">
+                                        ${nl_escapeHtml(s.kelas || 'Umum')}
+                                    </span>
+                                </div>
+                                ${s.nis ? `<p class="text-[10px] text-slate-400 mt-0.5">NIS: ${pn_escapeHtml(s.nis)}</p>` : ''}
+                            </div>
+                            <div class="flex items-center gap-1 shrink-0">
+                                <button type="button" onclick="nl_openEditStudentModal('${s.id}')" title="Edit Siswa" class="p-1 text-slate-400 hover:text-slate-600"><i data-lucide="edit-3" class="w-3.5 h-3.5"></i></button>
+                                <button type="button" onclick="nl_deleteStudent('${s.id}')" title="Hapus Siswa" class="p-1 text-slate-400 hover:text-red-600"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+                            </div>
+                        </div>
+
+                        <div class="flex items-center gap-3 overflow-x-auto custom-scrollbar pb-2 lg:pb-0 shrink-0 lg:shrink lg:min-w-0 max-w-full">
+                            ${inputsHtml}
+                            <div class="flex flex-col items-center gap-1 shrink-0 pl-1 border-l border-slate-200">
+                                <span class="text-[10px] font-bold text-indigo-600 uppercase">RATA</span>
+                                <span id="nl-avg-badge-${s.id}" class="w-20 sm:w-28 h-14 sm:h-[72px] flex items-center justify-center bg-indigo-50 border-2 border-indigo-200 rounded-2xl text-xl sm:text-3xl font-extrabold text-center text-indigo-700">
+                                    ${avg}
+                                </span>
+                            </div>
+                        </div>
+
+                        <div class="nl-ink-wrap relative w-full lg:flex-1 lg:min-w-[240px] h-28 sm:h-32 rounded-2xl border-2 border-dashed border-slate-300 overflow-hidden" data-ink-base="${nl_escapeHtml(nl_inkBase(s))}" data-ink-name="${nl_escapeHtml(s.nama)}" onclick="nl_openNoteEditor(this)" title="Ketuk untuk memperbesar dan menulis catatan">
+                            <canvas class="nl-ink-canvas"></canvas>
+                            <span class="nl-ink-hint absolute inset-0 flex items-center justify-center text-xs sm:text-sm font-semibold text-slate-300 pointer-events-none">Ketuk untuk menulis catatan</span>
+                            <span class="nl-ink-badge absolute left-2 top-1 text-[10px] font-bold text-indigo-400 pointer-events-none"></span>
+                            <span class="absolute right-1.5 top-1.5 p-1 rounded-lg bg-white/90 border border-slate-200 text-slate-400 pointer-events-none"><i data-lucide="maximize-2" class="w-3.5 h-3.5"></i></span>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+
+        // ===== TULIS NILAI DENGAN STYLUS (dikenali jadi angka) =====
+        const NL_HW_URL = 'https://inputtools.google.com/request?itc=en-t-i0-handwrit&app=demopage';
+        let nl_padMode = localStorage.getItem('input_nilai_pad_mode') || 'pen'; // 'pen' | 'all'
+        let nl_padAuto = localStorage.getItem('input_nilai_pad_auto') === '1';
+        const nl_pad = { open: false, el: null, strokes: [], cur: null, value: '', timer: null, autoTimer: null, drawing: false, pid: null, ctx: null, w: 0, h: 0, seq: 0 };
+
+        function nl_updatePadModeBtn() {
+            const btn = document.getElementById('nl-pad-mode-btn');
+            if (!btn) return;
+            btn.innerHTML = nl_padMode === 'all' ? '✍ Tulis nilai: Pen + jari' : '✍ Tulis nilai: Pen';
+            btn.classList.toggle('bg-indigo-50', nl_padMode === 'all');
+            btn.classList.toggle('text-indigo-700', nl_padMode === 'all');
+        }
+        function nl_togglePadMode() {
+            nl_padMode = nl_padMode === 'all' ? 'pen' : 'all';
+            localStorage.setItem('input_nilai_pad_mode', nl_padMode);
+            nl_updatePadModeBtn();
+            nl_showToast('Mode tulis nilai', nl_padMode === 'all'
+                ? 'Ketuk kotak nilai dengan pen ATAU jari untuk membuka kertas tulis.'
+                : 'Hanya pen yang membuka kertas tulis. Jari tetap mengetik biasa.', 'success');
+        }
+        function nl_padToggleAuto(v) {
+            nl_padAuto = !!v;
+            localStorage.setItem('input_nilai_pad_auto', v ? '1' : '0');
+        }
+
+        function nl_unlockTyping(el) {
+            el.removeAttribute('readonly');
+            el.setAttribute('inputmode', 'decimal');
+            el.addEventListener('blur', () => {
+                el.setAttribute('readonly', '');
+                el.setAttribute('inputmode', 'none');
+            }, { once: true });
+        }
+        function nl_gradePointerDown(e, el) {
+            if (e.pointerType === 'mouse') { nl_unlockTyping(el); return; } // komputer/laptop: tetap bisa ketik
+            if (e.pointerType !== 'pen') return;
+            e.preventDefault();
+            setTimeout(() => el.blur(), 0);
+            nl_openPad(el);
+        }
+        function nl_gradeClick(e, el) {
+            if (nl_padMode === 'all' && e.pointerType === 'touch') {
+                e.preventDefault();
+                setTimeout(() => el.blur(), 0);
+                nl_openPad(el);
+            }
+        }
+
+        function nl_openPad(el) {
+            if (nl_pad.open) return;
+            const s = nl_students.find(x => x.id === el.dataset.stuId);
+            const col = nl_gradeColumns.find(c => c.id === el.dataset.colId);
+            if (!s || !col) return;
+            nl_pad.open = true;
+            nl_pad.el = el;
+            nl_pad.strokes = [];
+            nl_pad.cur = null;
+            nl_pad.value = '';
+            nl_pad.seq++;
+            document.getElementById('nl-pad-title').innerText = s.nama;
+            document.getElementById('nl-pad-sub').innerText = (s.kelas ? s.kelas + ' • ' : '') + col.title;
+            document.getElementById('nl-pad-current').innerText = el.value ? 'Nilai sekarang: ' + el.value : '';
+            document.getElementById('nl-pad-auto').checked = nl_padAuto;
+            document.getElementById('nl-pad-modal').classList.remove('hidden');
+            nl_padSetupCanvas();
+            nl_padShowResult('', [], 'Tulis angka dengan pen, contoh: 80 atau 100');
+            lucide.createIcons();
+            nl_setInkColumn(el.dataset.colId);
+        }
+
+        function nl_closePad() {
+            clearTimeout(nl_pad.timer);
+            clearTimeout(nl_pad.autoTimer);
+            nl_pad.open = false;
+            nl_pad.drawing = false;
+            nl_pad.pid = null;
+            nl_pad.seq++;
+            document.getElementById('nl-pad-modal').classList.add('hidden');
+        }
+
+        function nl_padSetupCanvas() {
+            const wrap = document.getElementById('nl-pad-wrap');
+            const canvas = document.getElementById('nl-pad-canvas');
+            const dpr = window.devicePixelRatio || 1;
+            nl_pad.w = wrap.clientWidth;
+            nl_pad.h = wrap.clientHeight;
+            canvas.width = Math.round(nl_pad.w * dpr);
+            canvas.height = Math.round(nl_pad.h * dpr);
+            nl_pad.ctx = canvas.getContext('2d');
+            nl_pad.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            nl_pad.ctx.lineCap = 'round';
+            nl_pad.ctx.lineJoin = 'round';
+            nl_pad.ctx.strokeStyle = '#1e3a8a';
+            document.getElementById('nl-pad-hint').style.display = '';
+        }
+
+        function nl_padDrawSeg(a, b) {
+            const ctx = nl_pad.ctx;
+            ctx.lineWidth = b.w;
+            ctx.beginPath();
+            ctx.moveTo(a.x, a.y);
+            ctx.lineTo(b.x, b.y);
+            ctx.stroke();
+        }
+        function nl_padRedraw() {
+            const ctx = nl_pad.ctx;
+            ctx.clearRect(0, 0, nl_pad.w, nl_pad.h);
+            nl_pad.strokes.forEach(st => {
+                if (st.length === 1) nl_padDrawSeg(st[0], { x: st[0].x + 0.01, y: st[0].y + 0.01, w: st[0].w });
+                for (let i = 1; i < st.length; i++) nl_padDrawSeg(st[i - 1], st[i]);
+            });
+            document.getElementById('nl-pad-hint').style.display = nl_pad.strokes.length ? 'none' : '';
+        }
+
+        function nl_padInit() {
+            const canvas = document.getElementById('nl-pad-canvas');
+            if (!canvas) return;
+            const pt = e => {
+                const r = canvas.getBoundingClientRect();
+                const w = e.pointerType === 'pen' && e.pressure > 0 ? 3 + e.pressure * 3.5 : 4;
+                return { x: e.clientX - r.left, y: e.clientY - r.top, t: Math.round(performance.now()), w: w };
+            };
+            canvas.addEventListener('contextmenu', e => e.preventDefault());
+            canvas.addEventListener('pointerdown', e => {
+                if (!nl_pad.open || nl_pad.pid !== null) return;
+                if (e.pointerType === 'touch' && nl_padMode !== 'all') return; // tolak telapak tangan
+                e.preventDefault();
+                nl_pad.pid = e.pointerId;
+                canvas.setPointerCapture(e.pointerId);
+                clearTimeout(nl_pad.timer);
+                clearTimeout(nl_pad.autoTimer);
+                nl_pad.seq++;
+                nl_pad.drawing = true;
+                const p = pt(e);
+                nl_pad.cur = [p];
+                nl_padDrawSeg(p, { x: p.x + 0.01, y: p.y + 0.01, w: p.w });
+                document.getElementById('nl-pad-hint').style.display = 'none';
+            });
+            canvas.addEventListener('pointermove', e => {
+                if (!nl_pad.drawing || e.pointerId !== nl_pad.pid) return;
+                e.preventDefault();
+                const evs = (e.getCoalescedEvents && e.getCoalescedEvents().length) ? e.getCoalescedEvents() : [e];
+                evs.forEach(ev => {
+                    const p = pt(ev);
+                    nl_padDrawSeg(nl_pad.cur[nl_pad.cur.length - 1], p);
+                    nl_pad.cur.push(p);
+                });
+            });
+            const finish = e => {
+                if (e.pointerId !== nl_pad.pid) return;
+                nl_pad.pid = null;
+                if (!nl_pad.drawing) return;
+                nl_pad.drawing = false;
+                if (nl_pad.cur && nl_pad.cur.length) nl_pad.strokes.push(nl_pad.cur);
+                nl_pad.cur = null;
+                clearTimeout(nl_pad.timer);
+                nl_pad.timer = setTimeout(nl_padRecognize, 650);
+            };
+            canvas.addEventListener('pointerup', finish);
+            canvas.addEventListener('pointercancel', finish);
+
+            document.addEventListener('keydown', e => {
+                if (!nl_pad.open) return;
+                if (e.key === 'Escape') nl_closePad();
+                else if (e.key === 'Enter') nl_padCommit(true);
+            });
+        }
+        document.addEventListener('DOMContentLoaded', nl_padInit);
+
+        function nl_padUndo() {
+            clearTimeout(nl_pad.timer);
+            clearTimeout(nl_pad.autoTimer);
+            nl_pad.strokes.pop();
+            nl_padRedraw();
+            if (nl_pad.strokes.length) {
+                nl_pad.timer = setTimeout(nl_padRecognize, 300);
+            } else {
+                nl_pad.seq++;
+                nl_padShowResult('', [], 'Tulis angka dengan pen, contoh: 80 atau 100');
+            }
+        }
+        function nl_padClear() {
+            clearTimeout(nl_pad.timer);
+            clearTimeout(nl_pad.autoTimer);
+            nl_pad.seq++;
+            nl_pad.strokes = [];
+            nl_padRedraw();
+            nl_padShowResult('', [], 'Tulis angka dengan pen, contoh: 80 atau 100');
+        }
+
+        function nl_padShowResult(value, cands, status) {
+            nl_pad.value = value;
+            document.getElementById('nl-pad-value').innerText = value !== '' ? value : '-';
+            document.getElementById('nl-pad-status').innerText = status || '';
+            document.getElementById('nl-pad-chips').innerHTML = (cands || []).length > 1
+                ? cands.map(c => `<button type="button" onclick="nl_padPick('${c}')" class="px-2.5 py-1 rounded-lg border ${c === value ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-700 border-slate-300'} text-xs font-bold">${c}</button>`).join('')
+                : '';
+            nl_pad.cands = cands || [];
+        }
+        function nl_padPick(v) {
+            clearTimeout(nl_pad.autoTimer);
+            nl_padShowResult(v, nl_pad.cands, 'Dipilih: ' + v);
+        }
+
+        const NL_CHAR_MAP = { O: '0', o: '0', D: '0', Q: '0', I: '1', l: '1', L: '1', '|': '1', i: '1', '!': '1', Z: '2', z: '2', S: '5', s: '5', G: '6', b: '6', T: '7', B: '8', g: '9', q: '9' };
+        function nl_normalizeCandidates(raw) {
+            const out = [];
+            raw.forEach(c => {
+                let t = String(c).replace(/\s+/g, '').replace(/,/g, '.');
+                t = t.split('').map(ch => NL_CHAR_MAP[ch] !== undefined ? NL_CHAR_MAP[ch] : ch).join('');
+                if (/^\d{1,3}(\.\d{1,2})?$/.test(t) && !out.includes(t)) out.push(t);
+            });
+            return out.slice(0, 5);
+        }
+
+        async function nl_padRecognize() {
+            const strokes = nl_pad.strokes;
+            if (!nl_pad.open || !strokes.length) return;
+            const mySeq = ++nl_pad.seq;
+            document.getElementById('nl-pad-status').innerText = 'Membaca tulisan...';
+            const t0 = strokes[0][0].t;
+            const ink = strokes.map(st => [st.map(p => Math.round(p.x)), st.map(p => Math.round(p.y)), st.map(p => p.t - t0)]);
+            try {
+                const res = await fetch(NL_HW_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json;charset=UTF-8' },
+                    body: JSON.stringify({
+                        options: 'enable_pre_space',
+                        requests: [{
+                            writing_guide: { writing_area_width: Math.round(nl_pad.w), writing_area_height: Math.round(nl_pad.h) },
+                            ink: ink,
+                            language: 'en'
+                        }]
+                    })
+                });
+                const data = await res.json();
+                if (mySeq !== nl_pad.seq || !nl_pad.open) return;
+                if (!data || data[0] !== 'SUCCESS') throw new Error('Recognizer: ' + (data && data[0]));
+                const raw = (data[1] && data[1][0] && data[1][0][1]) || [];
+                const cands = nl_normalizeCandidates(raw);
+                if (!cands.length) {
+                    nl_padShowResult('', [], 'Belum terbaca sebagai angka. Coba tulis lebih besar dan jelas, atau Urungkan.');
+                    return;
+                }
+                nl_padShowResult(cands[0], cands, cands.length > 1 ? 'Terbaca. Jika salah, pilih angka lain di bawah.' : 'Terbaca.');
+                if (nl_padAuto) {
+                    clearTimeout(nl_pad.autoTimer);
+                    nl_pad.autoTimer = setTimeout(() => { if (nl_pad.open && nl_pad.value !== '') nl_padCommit(true); }, 1000);
+                }
+            } catch (err) {
+                console.warn('Handwriting recognition failed', err);
+                if (mySeq === nl_pad.seq && nl_pad.open) {
+                    nl_padShowResult('', [], 'Gagal membaca tulisan (butuh internet). Tekan "Ketik" untuk mengisi manual.');
+                }
+            }
+        }
+
+        function nl_padCommit(advance) {
+            const el = nl_pad.el;
+            if (!el) { nl_closePad(); return; }
+            const val = nl_pad.value;
+            const stuId = el.dataset.stuId, colId = el.dataset.colId;
+            const stuIdx = parseInt(el.dataset.stuIdx, 10), colIdx = el.dataset.colIdx;
+            if (val !== '') {
+                el.value = val;
+                nl_updateGrade(stuId, colId, val);
+                nl_flushGradeSync(stuId, colId, val);
+            }
+            nl_closePad();
+            if (advance) {
+                const next = document.querySelector(`input[data-stu-idx="${stuIdx + 1}"][data-col-idx="${colIdx}"]`);
+                if (next) {
+                    next.scrollIntoView({ block: 'center', behavior: 'smooth' });
+                    setTimeout(() => nl_openPad(next), 200);
+                }
+            }
+        }
+
+        function nl_padManual() {
+            const el = nl_pad.el;
+            nl_closePad();
+            if (el) { nl_unlockTyping(el); el.focus(); el.select(); }
+        }
+
+
+        // ===== CATATAN TULISAN PER JUDUL NILAI (tersimpan lokal) =====
+        const NL_INK_STORE_KEY = 'input_nilai_ink_v2';
+
+        function nl_inkBase(s) {
+            return [s.kelas || '', s.nis || '', s.nama || ''].join('|').toLowerCase();
+        }
+        function nl_activeInkTitle() {
+            const cols = nl_gradeColumns.filter(c => !nl_hiddenColumns.has(c.title));
+            const saved = localStorage.getItem('input_nilai_ink_col') || '';
+            if (cols.some(c => c.title === saved)) return saved;
+            return cols.length ? cols[0].title : '';
+        }
+        function nl_loadInkStore() {
+            try { return JSON.parse(localStorage.getItem(NL_INK_STORE_KEY) || '{}') || {}; } catch (e) { return {}; }
+        }
+        function nl_saveInk(key, dataUrl) {
+            const store = nl_loadInkStore();
+            if (dataUrl) store[key] = dataUrl; else delete store[key];
+            try {
+                localStorage.setItem(NL_INK_STORE_KEY, JSON.stringify(store));
+            } catch (e) {
+                nl_showToast('Penyimpanan penuh', 'Catatan tidak dapat disimpan. Hapus beberapa catatan lama.', 'error');
+            }
+        }
+
+        function nl_renderInkTabs() {
+            const box = document.getElementById('nl-ink-tabs');
+            if (!box) return;
+            const cols = nl_gradeColumns.filter(c => !nl_hiddenColumns.has(c.title));
+            const active = nl_activeInkTitle();
+            box.innerHTML = cols.length
+                ? '<span class="text-xs font-bold text-slate-500 shrink-0">✍ Catatan tulisan untuk:</span>' +
+                  cols.map(c => `<button type="button" onclick="nl_setInkColumn('${c.id}')" class="shrink-0 px-3 py-1.5 rounded-xl border text-xs font-bold ${c.title === active ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'}">${nl_escapeHtml(c.title)}</button>`).join('')
+                : '';
+        }
+
+        function nl_setInkColumn(colId) {
+            const col = nl_gradeColumns.find(c => c.id === colId);
+            if (!col || col.title === nl_activeInkTitle()) return;
+            localStorage.setItem('input_nilai_ink_col', col.title);
+            nl_renderInkTabs();
+            nl_renderPills(nl_getFilteredStudents());
+            lucide.createIcons();
+            nl_initInkCanvases();
+        }
+
+        // ---- tampil/sembunyi kolom catatan
+        function nl_notesVisible() { return localStorage.getItem('input_nilai_note_visible') !== '0'; }
+        function nl_applyNotesVisibility(reinit) {
+            const vis = nl_notesVisible();
+            const list = document.getElementById('nl-student-vertical-list');
+            const tabs = document.getElementById('nl-ink-tabs');
+            const btn = document.getElementById('nl-note-toggle-btn');
+            if (list) list.classList.toggle('nl-notes-hidden', !vis);
+            if (tabs) tabs.style.display = vis ? '' : 'none';
+            if (btn) {
+                btn.innerHTML = vis ? '📝 Catatan: Tampil' : '📝 Catatan: Sembunyi';
+                btn.classList.toggle('bg-indigo-50', vis);
+                btn.classList.toggle('text-indigo-700', vis);
+            }
+            if (vis && reinit) setTimeout(nl_initInkCanvases, 30);
+        }
+        function nl_toggleNotes() {
+            localStorage.setItem('input_nilai_note_visible', nl_notesVisible() ? '0' : '1');
+            nl_applyNotesVisibility(true);
+        }
+
+        // ---- format catatan: halaman logis 1200 x 600, goresan disimpan [x, y, lebar*2]
+        const NL_NOTE_W = 1200, NL_NOTE_H = 600;
+        function nl_noteEntry(raw) {
+            if (!raw) return { img: '', strokes: [] };
+            if (typeof raw === 'string') return { img: raw, strokes: [] }; // catatan lama (gambar)
+            return { img: raw.img || '', strokes: raw.strokes || [] };
+        }
+        function nl_noteIsEmpty(e) { return !e.img && !e.strokes.length; }
+
+        function nl_noteDrawStrokes(ctx, strokes, minW) {
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.strokeStyle = '#1e3a8a';
+            strokes.forEach(st => {
+                if (!st.length) return;
+                if (st.length === 1) {
+                    ctx.lineWidth = Math.max(minW, st[0][2] / 2);
+                    ctx.beginPath();
+                    ctx.moveTo(st[0][0], st[0][1]);
+                    ctx.lineTo(st[0][0] + 0.01, st[0][1] + 0.01);
+                    ctx.stroke();
+                    return;
+                }
+                for (let i = 1; i < st.length; i++) {
+                    ctx.lineWidth = Math.max(minW, st[i][2] / 2);
+                    ctx.beginPath();
+                    ctx.moveTo(st[i - 1][0], st[i - 1][1]);
+                    ctx.lineTo(st[i][0], st[i][1]);
+                    ctx.stroke();
+                }
+            });
+        }
+
+        function nl_noteRenderPreview(wrap, entry) {
+            const canvas = wrap.querySelector('canvas');
+            const w = wrap.clientWidth, h = wrap.clientHeight;
+            if (!w || !h) return;
+            const dpr = window.devicePixelRatio || 1;
+            canvas.width = Math.round(w * dpr);
+            canvas.height = Math.round(h * dpr);
+            const ctx = canvas.getContext('2d');
+            const sc = Math.min(w / NL_NOTE_W, h / NL_NOTE_H);
+            ctx.setTransform(dpr * sc, 0, 0, dpr * sc, 0, 0);
+            const key = wrap._inkKey;
+            const drawAll = img => {
+                ctx.clearRect(0, 0, NL_NOTE_W, NL_NOTE_H);
+                if (img) ctx.drawImage(img, 0, 0, NL_NOTE_W, NL_NOTE_H);
+                nl_noteDrawStrokes(ctx, entry.strokes, 1.4 / sc);
+            };
+            drawAll(null);
+            if (entry.img) {
+                const im = new Image();
+                im.onload = () => { if (wrap._inkKey === key) drawAll(im); };
+                im.src = entry.img;
+            }
+        }
+
+        function nl_initInkCanvases() {
+            const title = nl_activeInkTitle();
+            const store = nl_loadInkStore();
+            document.querySelectorAll('#nl-student-vertical-list .nl-ink-wrap').forEach(wrap => {
+                const key = wrap.dataset.inkBase + '|' + title.toLowerCase();
+                wrap._inkKey = key;
+                const entry = nl_noteEntry(store[key]);
+                wrap.querySelector('.nl-ink-badge').innerText = title;
+                const hint = wrap.querySelector('.nl-ink-hint');
+                hint.innerText = title ? 'Ketuk untuk menulis catatan ' + title : 'Pilih judul nilai dulu';
+                hint.style.display = nl_noteIsEmpty(entry) ? '' : 'none';
+                nl_noteRenderPreview(wrap, entry);
+            });
+        }
+
+        // ---- editor catatan layar besar
+        const nl_note = { open: false, wrap: null, key: '', entry: null, legacyImg: null, ctx: null, s: 1, cur: null, pid: null, drawing: false, last: null };
+
+        function nl_openNoteEditor(wrap) {
+            if (nl_note.open) return;
+            const title = nl_activeInkTitle();
+            if (!title) { nl_showToast('Pilih judul', 'Pilih judul nilai dulu sebelum menulis catatan.', 'error'); return; }
+            nl_note.open = true;
+            nl_note.wrap = wrap;
+            nl_note.key = wrap.dataset.inkBase + '|' + title.toLowerCase();
+            nl_note.entry = nl_noteEntry(nl_loadInkStore()[nl_note.key]);
+            nl_note.legacyImg = null;
+            document.getElementById('nl-note-title').innerText = wrap.dataset.inkName || '';
+            document.getElementById('nl-note-sub').innerText = 'Catatan ' + title;
+            document.getElementById('nl-note-modal').classList.remove('hidden');
+            lucide.createIcons();
+            nl_noteSetupCanvas();
+            nl_noteRedraw();
+            if (nl_note.entry.img) {
+                const key = nl_note.key;
+                const im = new Image();
+                im.onload = () => { if (nl_note.open && nl_note.key === key) { nl_note.legacyImg = im; nl_noteRedraw(); } };
+                im.src = nl_note.entry.img;
+            }
+        }
+
+        function nl_noteSetupCanvas() {
+            const wrapEl = document.getElementById('nl-note-wrap');
+            const canvas = document.getElementById('nl-note-canvas');
+            const dpr = window.devicePixelRatio || 1;
+            const availW = Math.min(window.innerWidth - 24, 1500);
+            const availH = window.innerHeight - 100;
+            const dw = Math.max(260, Math.min(availW, availH * 2));
+            const dh = dw / 2;
+            wrapEl.style.width = dw + 'px';
+            wrapEl.style.height = dh + 'px';
+            canvas.width = Math.round(dw * dpr);
+            canvas.height = Math.round(dh * dpr);
+            nl_note.s = dw / NL_NOTE_W;
+            nl_note.ctx = canvas.getContext('2d');
+            nl_note.ctx.setTransform(dpr * nl_note.s, 0, 0, dpr * nl_note.s, 0, 0);
+        }
+
+        function nl_noteRedraw() {
+            const ctx = nl_note.ctx;
+            ctx.clearRect(0, 0, NL_NOTE_W, NL_NOTE_H);
+            if (nl_note.legacyImg) ctx.drawImage(nl_note.legacyImg, 0, 0, NL_NOTE_W, NL_NOTE_H);
+            nl_noteDrawStrokes(ctx, nl_note.entry.strokes, 1.4 / nl_note.s);
+            const empty = !nl_note.legacyImg && !nl_note.entry.img && !nl_note.entry.strokes.length;
+            document.getElementById('nl-note-hint').style.display = empty ? '' : 'none';
+        }
+
+        function nl_noteSave() {
+            const store = nl_loadInkStore();
+            const e = nl_note.entry;
+            if (nl_noteIsEmpty(e)) delete store[nl_note.key];
+            else store[nl_note.key] = { img: e.img || '', strokes: e.strokes };
+            try {
+                localStorage.setItem(NL_INK_STORE_KEY, JSON.stringify(store));
+            } catch (err) {
+                nl_showToast('Penyimpanan penuh', 'Catatan tidak dapat disimpan. Hapus beberapa catatan lama.', 'error');
+            }
+        }
+
+        function nl_noteUndo() {
+            if (!nl_note.open || !nl_note.entry.strokes.length) return;
+            nl_note.entry.strokes.pop();
+            nl_noteRedraw();
+            nl_noteSave();
+        }
+        function nl_noteClear() {
+            if (!nl_note.open) return;
+            nl_note.entry = { img: '', strokes: [] };
+            nl_note.legacyImg = null;
+            nl_noteRedraw();
+            nl_noteSave();
+        }
+        function nl_closeNote() {
+            if (!nl_note.open) return;
+            nl_note.open = false;
+            nl_note.drawing = false;
+            nl_note.pid = null;
+            document.getElementById('nl-note-modal').classList.add('hidden');
+            nl_initInkCanvases();
+        }
+
+        function nl_noteInit() {
+            const canvas = document.getElementById('nl-note-canvas');
+            if (!canvas) return;
+            const pt = e => {
+                const r = canvas.getBoundingClientRect();
+                const phys = e.pointerType === 'pen' && e.pressure > 0 ? 2 + e.pressure * 3.5 : 3;
+                return { x: (e.clientX - r.left) / nl_note.s, y: (e.clientY - r.top) / nl_note.s, w: phys / nl_note.s };
+            };
+            const seg = (a, b) => {
+                const c = nl_note.ctx;
+                c.lineCap = 'round';
+                c.strokeStyle = '#1e3a8a';
+                c.lineWidth = b.w;
+                c.beginPath();
+                c.moveTo(a.x, a.y);
+                c.lineTo(b.x, b.y);
+                c.stroke();
+            };
+            const store = p => [Math.round(p.x), Math.round(p.y), Math.max(1, Math.round(p.w * 2))];
+            canvas.addEventListener('contextmenu', e => e.preventDefault());
+            canvas.addEventListener('pointerdown', e => {
+                if (!nl_note.open || nl_note.pid !== null) return;
+                if (e.pointerType === 'touch' && nl_padMode !== 'all') return; // tolak telapak tangan
+                e.preventDefault();
+                nl_note.pid = e.pointerId;
+                canvas.setPointerCapture(e.pointerId);
+                nl_note.drawing = true;
+                const p = pt(e);
+                nl_note.last = p;
+                nl_note.cur = [store(p)];
+                seg(p, { x: p.x + 0.01, y: p.y + 0.01, w: p.w });
+                document.getElementById('nl-note-hint').style.display = 'none';
+            });
+            canvas.addEventListener('pointermove', e => {
+                if (!nl_note.drawing || e.pointerId !== nl_note.pid) return;
+                e.preventDefault();
+                const evs = (e.getCoalescedEvents && e.getCoalescedEvents().length) ? e.getCoalescedEvents() : [e];
+                evs.forEach(ev => {
+                    const p = pt(ev);
+                    const d = Math.hypot(p.x - nl_note.last.x, p.y - nl_note.last.y) * nl_note.s;
+                    if (d < 1) return;
+                    seg(nl_note.last, p);
+                    nl_note.last = p;
+                    nl_note.cur.push(store(p));
+                });
+            });
+            const finish = e => {
+                if (e.pointerId !== nl_note.pid) return;
+                nl_note.pid = null;
+                if (!nl_note.drawing) return;
+                nl_note.drawing = false;
+                if (nl_note.cur && nl_note.cur.length) nl_note.entry.strokes.push(nl_note.cur);
+                nl_note.cur = null;
+                nl_noteSave();
+            };
+            canvas.addEventListener('pointerup', finish);
+            canvas.addEventListener('pointercancel', finish);
+            document.addEventListener('keydown', e => { if (nl_note.open && e.key === 'Escape') nl_closeNote(); });
+            window.addEventListener('resize', () => {
+                if (!nl_note.open) return;
+                nl_noteSetupCanvas();
+                nl_noteRedraw();
+            });
+        }
+        document.addEventListener('DOMContentLoaded', nl_noteInit);
+
+        // Bersihkan input (tulisan tangan/stylus): hanya angka & satu titik desimal
+        function nl_sanitizeGradeInput(el) {
+            let v = String(el.value).replace(/,/g, '.').replace(/[^0-9.]/g, '');
+            const i = v.indexOf('.');
+            if (i !== -1) v = v.slice(0, i + 1) + v.slice(i + 1).replace(/\./g, '');
+            if (v !== el.value) el.value = v;
+            return v;
+        }
+
+        function nl_handleGradeKeyDown(e, studentIdx, colIdx) {
+            const key = e.key;
+            let targetStu = studentIdx;
+            let targetCol = colIdx;
+
+            if (key === 'Enter' || key === 'ArrowDown') {
+                e.preventDefault();
+                targetStu = studentIdx + 1;
+            } else if (key === 'ArrowUp') {
+                e.preventDefault();
+                targetStu = studentIdx - 1;
+            } else if (key === 'ArrowLeft') {
+                const input = e.target;
+                if (input.selectionStart === 0 && input.selectionEnd === 0) {
+                    e.preventDefault();
+                    targetCol = colIdx - 1;
+                }
+            } else if (key === 'ArrowRight') {
+                const input = e.target;
+                if (input.selectionStart === input.value.length && input.selectionEnd === input.value.length) {
+                    e.preventDefault();
+                    targetCol = colIdx + 1;
+                }
+            } else {
+                return;
+            }
+
+            const targetInput = document.querySelector(`input[data-stu-idx="${targetStu}"][data-col-idx="${targetCol}"]`);
+            if (targetInput) {
+                targetInput.focus();
+                targetInput.select();
+            }
+        }
+
+        function nl_updateGrade(studentId, colId, value) {
+            const student = nl_students.find(s => s.id === studentId);
+            const col = nl_gradeColumns.find(c => c.id === colId);
+            if (!student || !col) return;
+
+            if (!student.grades) student.grades = {};
+            student.grades[colId] = value;
+            nl_saveLocal();
+
+            let total = 0, count = 0;
+            nl_gradeColumns.forEach(c => {
+                if (!nl_hiddenColumns.has(c.title)) {
+                    const val = parseFloat(student.grades[c.id]);
+                    if (!isNaN(val)) { total += val; count++; }
+                }
+            });
+            const avgBadge = document.getElementById(`nl-avg-badge-${studentId}`);
+            if (avgBadge) {
+                avgBadge.innerText = count > 0 ? (total / count).toFixed(1) : '-';
+            }
+
+            nl_renderPills(nl_getFilteredStudents());
+
+            const timerKey = studentId + '_' + colId;
+            if (nl_gradeSyncTimers[timerKey]) {
+                clearTimeout(nl_gradeSyncTimers[timerKey]);
+            }
+            nl_gradeSyncTimers[timerKey] = setTimeout(() => {
+                delete nl_gradeSyncTimers[timerKey];
+                nl_syncGradeToServer(studentId, colId, value);
+            }, 700);
+        }
+
+        function nl_flushGradeSync(studentId, colId, value) {
+            const timerKey = studentId + '_' + colId;
+            if (nl_gradeSyncTimers[timerKey]) {
+                clearTimeout(nl_gradeSyncTimers[timerKey]);
+                delete nl_gradeSyncTimers[timerKey];
+            }
+            nl_syncGradeToServer(studentId, colId, value);
+        }
+
+        async function nl_syncGradeToServer(studentId, colId, value) {
+            const student = nl_students.find(s => s.id === studentId);
+            const col = nl_gradeColumns.find(c => c.id === colId);
+            if (!student || !col || !nl_scriptUrl) return;
+
+            try {
+                await fetch(nl_scriptUrl, {
+                    method: 'POST',
+                    mode: 'no-cors',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        action: 'updateGrade',
+                        type: 'nilai',
+                        studentId: student.id,
+                        nis: student.nis,
+                        nama: student.nama,
+                        columnTitle: col.title,
+                        gradeValue: value
+                    })
+                });
+            } catch (e) {
+                console.error("Sheet sync error:", e);
+            }
+        }
+
+        function nl_toggleColumnVisibility(colTitle) {
+            if (nl_hiddenColumns.has(colTitle)) nl_hiddenColumns.delete(colTitle);
+            else nl_hiddenColumns.add(colTitle);
+            localStorage.setItem('input_nilai_hidden_columns', JSON.stringify(Array.from(nl_hiddenColumns)));
+            nl_render();
+        }
+
+        function nl_openCopyModal(targetColId = 'all') {
+            nl_copyColumnFilter = targetColId || 'all';
+            
+            const colSelect = document.getElementById('nl-copy-column-select');
+            colSelect.innerHTML = '<option value="all">Semua Judul Nilai</option>' + 
+                '<option value="avg">Rata-Rata Saja</option>' + 
+                nl_gradeColumns.map(c => `<option value="${c.id}">${nl_escapeHtml(c.title)}</option>`).join('');
+            
+            colSelect.value = nl_copyColumnFilter;
+            document.getElementById('nl-copy-mode-select').value = nl_copyMode;
+
+            nl_updateCopySettings();
+            document.getElementById('nl-copy-modal').classList.remove('hidden');
+            lucide.createIcons();
+        }
+
+        function nl_closeCopyModal() {
+            document.getElementById('nl-copy-modal').classList.add('hidden');
+        }
+
+        function nl_updateCopySettings() {
+            nl_copyMode = document.getElementById('nl-copy-mode-select').value;
+            nl_copyColumnFilter = document.getElementById('nl-copy-column-select').value;
+            
+            const hintText = document.getElementById('nl-copy-hint-text');
+            if (nl_copyMode === 'values_only') {
+                hintText.innerText = "💡 Mode 'Hanya Nilai': Menyalin angka nilai saja urut ke bawah.";
+            } else {
+                hintText.innerText = "Tekan tombol di bawah untuk menyalin langsung ke clipboard.";
+            }
+
+            nl_generateCopyText();
+        }
+
+        function nl_switchCopyFormat(fmt) {
+            nl_copyFormat = fmt;
+            const btnExcel = document.getElementById('nl-btn-format-excel');
+            const btnWa = document.getElementById('nl-btn-format-wa');
+            if (fmt === 'excel') {
+                btnExcel.className = 'flex-1 py-1.5 px-3 rounded-xl text-xs font-bold border transition-all bg-emerald-600 text-white border-emerald-600';
+                btnWa.className = 'flex-1 py-1.5 px-3 rounded-xl text-xs font-bold border transition-all bg-slate-100 text-slate-600 border-slate-200';
+            } else {
+                btnWa.className = 'flex-1 py-1.5 px-3 rounded-xl text-xs font-bold border transition-all bg-emerald-600 text-white border-emerald-600';
+                btnExcel.className = 'flex-1 py-1.5 px-3 rounded-xl text-xs font-bold border transition-all bg-slate-100 text-slate-600 border-slate-200';
+            }
+            nl_generateCopyText();
+        }
+
+        function nl_generateCopyText() {
+            const list = nl_getFilteredStudents();
+            let visibleCols = nl_gradeColumns.filter(c => !nl_hiddenColumns.has(c.title));
+            
+            if (nl_copyColumnFilter !== 'all' && nl_copyColumnFilter !== 'avg') {
+                visibleCols = visibleCols.filter(c => c.id === nl_copyColumnFilter);
+            }
+
+            const area = document.getElementById('nl-copy-preview-text');
+
+            if (nl_copyFormat === 'excel') {
+                if (nl_copyMode === 'values_only') {
+                    let rows = [];
+                    list.forEach(s => {
+                        if (nl_copyColumnFilter === 'avg') {
+                            let total = 0, count = 0;
+                            visibleCols.forEach(c => {
+                                const val = (s.grades && s.grades[c.id] !== undefined) ? s.grades[c.id] : '';
+                                if (val !== '') {
+                                    const num = parseFloat(val);
+                                    if (!isNaN(num)) { total += num; count++; }
+                                }
+                            });
+                            const avg = count > 0 ? (total / count).toFixed(1) : '';
+                            rows.push(avg);
+                        } else {
+                            let r = [];
+                            visibleCols.forEach(c => {
+                                const val = (s.grades && s.grades[c.id] !== undefined) ? s.grades[c.id] : '';
+                                r.push(val);
+                            });
+                            rows.push(r.join('\t'));
+                        }
+                    });
+                    area.value = rows.join('\n');
+                } else {
+                    let header = ['No', 'Kelas', 'NIS', 'Nama Siswa'];
+                    if (nl_copyColumnFilter === 'avg') {
+                        header.push('Rata-Rata');
+                    } else {
+                        visibleCols.forEach(c => header.push(c.title));
+                        if (nl_copyColumnFilter === 'all') header.push('Rata-Rata');
+                    }
+
+                    let rows = [header.join('\t')];
+                    list.forEach((s, idx) => {
+                        let r = [idx + 1, s.kelas || '', s.nis || '', s.nama || ''];
+                        let total = 0, count = 0;
+
+                        if (nl_copyColumnFilter === 'avg') {
+                            visibleCols.forEach(c => {
+                                const val = (s.grades && s.grades[c.id] !== undefined) ? s.grades[c.id] : '';
+                                if (val !== '') {
+                                    const num = parseFloat(val);
+                                    if (!isNaN(num)) { total += num; count++; }
+                                }
+                            });
+                            const avg = count > 0 ? (total / count).toFixed(1) : '';
+                            r.push(avg);
+                        } else {
+                            visibleCols.forEach(c => {
+                                const val = (s.grades && s.grades[c.id] !== undefined) ? s.grades[c.id] : '';
+                                r.push(val);
+                                if (val !== '') { total += parseFloat(val); count++; }
+                            });
+                            if (nl_copyColumnFilter === 'all') {
+                                const avg = count > 0 ? (total / count).toFixed(1) : '';
+                                r.push(avg);
+                            }
+                        }
+                        rows.push(r.join('\t'));
+                    });
+                    area.value = rows.join('\n');
+                }
+            } else {
+                let lines = ['REKAP NILAI SISWA', '===================='];
+                if (nl_copyColumnFilter === 'avg') {
+                    lines.push('JUDUL: Rata-Rata Nilai');
+                    lines.push('--------------------');
+                } else if (nl_copyColumnFilter !== 'all') {
+                    const selectedCol = nl_gradeColumns.find(c => c.id === nl_copyColumnFilter);
+                    lines.push(`JUDUL: ${selectedCol ? selectedCol.title : ''}`);
+                    lines.push('--------------------');
+                }
+
+                if (nl_copyMode === 'values_only') {
+                    list.forEach(s => {
+                        if (nl_copyColumnFilter === 'avg') {
+                            let total = 0, count = 0;
+                            visibleCols.forEach(c => {
+                                const val = (s.grades && s.grades[c.id] !== undefined) ? s.grades[c.id] : '';
+                                if (val !== '') {
+                                    const num = parseFloat(val);
+                                    if (!isNaN(num)) { total += num; count++; }
+                                }
+                            });
+                            const avg = count > 0 ? (total / count).toFixed(1) : '-';
+                            lines.push(avg);
+                        } else {
+                            let scoresStr = visibleCols.map(c => (s.grades && s.grades[c.id] !== undefined) ? s.grades[c.id] : '-').join(' | ');
+                            lines.push(scoresStr);
+                        }
+                    });
+                } else {
+                    list.forEach((s, idx) => {
+                        let total = 0, count = 0;
+                        visibleCols.forEach(c => {
+                            const val = (s.grades && s.grades[c.id] !== undefined) ? s.grades[c.id] : '';
+                            if (val !== '') {
+                                const num = parseFloat(val);
+                                if (!isNaN(num)) { total += num; count++; }
+                            }
+                        });
+                        const avg = count > 0 ? (total / count).toFixed(1) : '-';
+
+                        if (nl_copyColumnFilter === 'avg') {
+                            lines.push(`${idx + 1}. ${s.nama} (${s.kelas || ''}) => Rata-Rata: ${avg}`);
+                        } else {
+                            let scoresStr = visibleCols.map(c => {
+                                const val = (s.grades && s.grades[c.id] !== undefined) ? s.grades[c.id] : '-';
+                                return visibleCols.length === 1 ? val : `${c.title}: ${val}`;
+                            }).join(' | ');
+
+                            if (visibleCols.length === 1) {
+                                lines.push(`${idx + 1}. ${s.nama} (${s.kelas || ''}) => Nilai: ${scoresStr}`);
+                            } else {
+                                lines.push(`${idx + 1}. ${s.nama} (${s.kelas || ''})`);
+                                lines.push(`   ${scoresStr} => Rata: ${avg}`);
+                            }
+                        }
+                    });
+                }
+                area.value = lines.join('\n');
+            }
+        }
+
+        function nl_execCopyText() {
+            const area = document.getElementById('nl-copy-preview-text');
+            if (!area.value.trim()) {
+                nl_showToast("Peringatan", "Tidak ada data untuk di-copy!", "error");
+                return;
+            }
+
+            area.select();
+            area.setSelectionRange(0, 99999);
+
+            try {
+                document.execCommand('copy');
+                nl_showToast("Tercopy!", "Data berhasil disalin ke clipboard.", "success");
+            } catch (err) {
+                navigator.clipboard.writeText(area.value).then(() => {
+                    nl_showToast("Tercopy!", "Data berhasil disalin ke clipboard.", "success");
+                }).catch(() => {
+                    nl_showToast("Gagal", "Tidak dapat menyalin data.", "error");
+                });
+            }
+        }
+
+        function nl_openConfigModal() { document.getElementById('nl-config-modal').classList.remove('hidden'); }
+        function nl_closeConfigModal() { document.getElementById('nl-config-modal').classList.add('hidden'); }
+
+        async function nl_saveConfig() {
+            nl_scriptUrl = document.getElementById('nl-script-url-input').value.trim() || getSharedScriptUrl();
+            pn_scriptUrl = nl_scriptUrl;
+            setSharedScriptUrl(nl_scriptUrl);
+            const pnUrlInput = document.getElementById('pn-script-url-input');
+            if (pnUrlInput) pnUrlInput.value = nl_scriptUrl;
+
+            nl_closeConfigModal();
+            if (nl_scriptUrl) {
+                nl_updateBadge(true, "Cloud Sync Active");
+                await nl_fetchFromGoogleSheet();
+            } else {
+                nl_updateBadge(false, "Disk Mode");
+            }
+        }
+
+        async function nl_fetchFromGoogleSheet() {
+            if (!nl_scriptUrl) return;
+            try {
+                nl_showToast("Memuat Data...", "Sinkronisasi Google Sheets sedang berlangsung", "loading");
+                const res = await fetch(nl_scriptUrl + (nl_scriptUrl.includes('?') ? '&' : '?') + 'type=nilai');
+                const data = await res.json();
+                if (data && data.students && data.students.length > 0) {
+                    if (data.columns && data.columns.length > 0) nl_gradeColumns = data.columns;
+                    nl_students = data.students;
+                    nl_saveLocal();
+                    nl_populateClassDropdown();
+                    nl_render();
+                    nl_showToast("Data Berhasil Dimuat!", "Tabel Input Nilai sudah sinkron.", "success");
+                }
+            } catch (err) {
+                console.warn("Fetch from sheet failed, using local fallback", err);
+            }
+        }
+
+        async function nl_syncAllToSheet() {
+            if (!nl_scriptUrl) return;
+            try {
+                await fetch(nl_scriptUrl, {
+                    method: 'POST',
+                    mode: 'no-cors',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action: 'syncAll', type: 'nilai', columns: nl_gradeColumns, students: nl_students })
+                });
+            } catch (e) {
+                console.error(e);
+            }
+        }
+
+        function nl_populateClassDropdown() {
+            const select = document.getElementById('nl-filter-class');
+            const selectedVal = select.value || 'NONE';
+            const classesSet = new Set(nl_students.map(s => s.kelas).filter(Boolean));
+            select.innerHTML = '<option value="NONE">-- Pilih Kelas --</option><option value="ALL">Semua Kelas</option>' + 
+                Array.from(classesSet).sort().map(c => `<option value="${nl_escapeHtml(c)}">${nl_escapeHtml(c)}</option>`).join('');
+            select.value = selectedVal;
+        }
+
+        function nl_openAddStudentModal() {
+            document.getElementById('nl-student-modal-title').innerText = "Tambah Siswa Baru";
+            document.getElementById('nl-edit-student-id').value = "";
+            document.getElementById('nl-student-name-input').value = "";
+            document.getElementById('nl-student-class-input').value = "Kelas 8D";
+            document.getElementById('nl-student-nis-input').value = "";
+            document.getElementById('nl-student-modal').classList.remove('hidden');
+        }
+
+        function nl_openEditStudentModal(id) {
+            const student = nl_students.find(s => s.id === id);
+            if (!student) return;
+
+            document.getElementById('nl-student-modal-title').innerText = "Edit Data Siswa";
+            document.getElementById('nl-edit-student-id').value = student.id;
+            document.getElementById('nl-student-name-input').value = student.nama || '';
+            document.getElementById('nl-student-class-input').value = student.kelas || '';
+            document.getElementById('nl-student-nis-input').value = student.nis || '';
+            document.getElementById('nl-student-modal').classList.remove('hidden');
+        }
+
+        function nl_closeStudentModal() {
+            document.getElementById('nl-student-modal').classList.add('hidden');
+        }
+
+        function nl_saveStudent() {
+            const id = document.getElementById('nl-edit-student-id').value;
+            const nama = document.getElementById('nl-student-name-input').value.trim();
+            const kelas = document.getElementById('nl-student-class-input').value.trim() || 'Kelas 8D';
+            const nis = document.getElementById('nl-student-nis-input').value.trim();
+
+            if (!nama) {
+                nl_showToast("Peringatan", "Nama siswa wajib diisi!", "error");
+                return;
+            }
+
+            if (id) {
+                const s = nl_students.find(item => item.id === id);
+                if (s) { s.nama = nama; s.kelas = kelas; s.nis = nis; }
+            } else {
+                nl_students.push({ id: 'stu_' + Date.now(), nama, kelas, nis, grades: {} });
+            }
+
+            sortStudentsInPlace(nl_students);
+            nl_saveLocal();
+            nl_populateClassDropdown();
+            nl_render();
+            nl_closeStudentModal();
+            nl_syncAllToSheet();
+            nl_showToast("Tersimpan!", "Data siswa berhasil diperbarui.", "success");
+        }
+
+        function nl_openConfirmModal(title, msg, onConfirm) {
+            document.getElementById('nl-confirm-modal-title').innerText = title;
+            document.getElementById('nl-confirm-modal-msg').innerText = msg;
+            nl_pendingConfirmAction = onConfirm;
+            document.getElementById('nl-confirm-modal').classList.remove('hidden');
+            lucide.createIcons();
+        }
+
+        function nl_closeConfirmModal() {
+            document.getElementById('nl-confirm-modal').classList.add('hidden');
+            nl_pendingConfirmAction = null;
+        }
+
+        function nl_executeConfirmAction() {
+            if (typeof nl_pendingConfirmAction === 'function') {
+                nl_pendingConfirmAction();
+            }
+            nl_closeConfirmModal();
+        }
+
+        function nl_deleteStudent(id) {
+            const student = nl_students.find(s => s.id === id);
+            const studentName = student ? student.nama : 'siswa ini';
+
+            nl_openConfirmModal(
+                "Hapus Data Siswa",
+                `Apakah Anda yakin ingin menghapus data "${studentName}"? Data yang terhapus tidak dapat dikembalikan.`,
+                () => {
+                    nl_students = nl_students.filter(s => s.id !== id);
+                    nl_saveLocal();
+                    nl_populateClassDropdown();
+                    nl_render();
+                    nl_syncAllToSheet();
+                    nl_showToast("Terhapus", "Siswa berhasil dihapus.", "success");
+                }
+            );
+        }
+
+        function nl_clearColumnGrades(colId) {
+            const col = nl_gradeColumns.find(c => c.id === colId);
+            if (!col) return;
+
+            nl_openConfirmModal(
+                "Kosongkan Nilai Kolom",
+                `Apakah Anda yakin ingin menghapus/mengosongkan seluruh nilai pada kolom "${col.title}"?`,
+                () => {
+                    nl_students.forEach(s => {
+                        if (s.grades && s.grades[colId] !== undefined) {
+                            s.grades[colId] = '';
+                        }
+                    });
+                    nl_saveLocal();
+                    nl_render();
+                    nl_syncAllToSheet();
+                    nl_showToast("Dikosongkan", `Seluruh nilai kolom "${col.title}" berhasil dikosongkan.`, "success");
+                }
+            );
+        }
+
+        function nl_openAddColumnModal() {
+            document.getElementById('nl-column-modal-title').innerText = "Tambah Judul Nilai";
+            document.getElementById('nl-edit-col-id').value = "";
+            document.getElementById('nl-column-title-input').value = "";
+            document.getElementById('nl-column-modal').classList.remove('hidden');
+        }
+
+        function nl_openEditColumnModal(id) {
+            const col = nl_gradeColumns.find(c => c.id === id);
+            if (!col) return;
+
+            document.getElementById('nl-column-modal-title').innerText = "Edit Judul Nilai";
+            document.getElementById('nl-edit-col-id').value = col.id;
+            document.getElementById('nl-column-title-input').value = col.title;
+            document.getElementById('nl-column-modal').classList.remove('hidden');
+        }
+
+        function nl_closeColumnModal() {
+            document.getElementById('nl-column-modal').classList.add('hidden');
+        }
+
+        function nl_saveColumn() {
+            const id = document.getElementById('nl-edit-col-id').value;
+            const title = document.getElementById('nl-column-title-input').value.trim();
+
+            if (!title) {
+                nl_showToast("Peringatan", "Judul kolom wajib diisi!", "error");
+                return;
+            }
+
+            if (id) {
+                const col = nl_gradeColumns.find(c => c.id === id);
+                if (col) col.title = title;
+            } else {
+                nl_gradeColumns.push({ id: 'col_' + Date.now(), title });
+            }
+
+            nl_saveLocal();
+            nl_render();
+            nl_closeColumnModal();
+            nl_syncAllToSheet();
+            nl_showToast("Tersimpan!", "Judul nilai berhasil diperbarui.", "success");
+        }
+
+        function nl_deleteColumn(id) {
+            const col = nl_gradeColumns.find(c => c.id === id);
+            const colTitle = col ? col.title : 'kolom ini';
+
+            nl_openConfirmModal(
+                "Hapus Judul Nilai",
+                `Apakah Anda yakin ingin menghapus kolom "${colTitle}"? Seluruh nilai di kolom ini akan hilang permanen.`,
+                () => {
+                    if (col) nl_hiddenColumns.delete(col.title);
+                    nl_gradeColumns = nl_gradeColumns.filter(c => c.id !== id);
+                    localStorage.setItem('input_nilai_hidden_columns', JSON.stringify(Array.from(nl_hiddenColumns)));
+                    nl_saveLocal();
+                    nl_render();
+                    nl_syncAllToSheet();
+                    nl_showToast("Terhapus", "Judul nilai berhasil dihapus.", "success");
+                }
+            );
+        }
+
+        function nl_exportToExcel() {
+            const list = nl_students;
+            const exportData = list.map((s, idx) => {
+                let total = 0, count = 0;
+                const row = {
+                    "No": idx + 1,
+                    "Kelas": s.kelas || "",
+                    "NIS": s.nis || "",
+                    "Nama Siswa": s.nama || ""
+                };
+
+                nl_gradeColumns.forEach(col => {
+                    const val = (s.grades && s.grades[col.id] !== undefined) ? s.grades[col.id] : "";
+                    row[col.title] = val;
+                    if (val !== "") {
+                        const num = parseFloat(val);
+                        if (!isNaN(num)) { total += num; count++; }
+                    }
+                });
+
+                row["Rata-Rata"] = count > 0 ? (total / count).toFixed(1) : "";
+                return row;
+            });
+
+            const ws = XLSX.utils.json_to_sheet(exportData);
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, "Rekap Nilai");
+            XLSX.writeFile(wb, `Rekap_Nilai_Siswa_${new Date().toISOString().slice(0,10)}.xlsx`);
+            nl_showToast("Sukses", "File Excel berhasil diunduh!", "success");
+        }
+
+        function nl_updateBadge(isOnline, text) {
+            const badge = document.getElementById('nl-sync-status-badge');
+            badge.className = isOnline ? 
+                "inline-flex items-center gap-1 text-[10px] font-bold bg-emerald-50 text-emerald-700 px-2 py-0.5 rounded-full border border-emerald-200" :
+                "inline-flex items-center gap-1 text-[10px] font-bold bg-amber-50 text-amber-700 px-2 py-0.5 rounded-full border border-amber-200";
+            badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full ${isOnline ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}"></span> ${text}`;
+        }
+
+        // FUNGSI POP-UP TENGAH LAYAR
+        function nl_showToast(title, desc = '', type = 'info') {
+            const container = document.getElementById('nl-toast-container');
+            if (!container) return;
+
+            let icon = 'info';
+            let iconBg = 'bg-blue-100 text-blue-600';
+            let borderStyle = 'border-slate-200';
+
+            if (type === 'success') {
+                icon = 'check-circle-2';
+                iconBg = 'bg-emerald-100 text-emerald-600';
+                borderStyle = 'border-emerald-200';
+            } else if (type === 'error') {
+                icon = 'alert-triangle';
+                iconBg = 'bg-rose-100 text-rose-600';
+                borderStyle = 'border-rose-200';
+            } else if (type === 'loading') {
+                icon = 'loader-2';
+                iconBg = 'bg-indigo-100 text-indigo-600';
+                borderStyle = 'border-indigo-200';
+            }
+
+            const toast = document.createElement('div');
+            toast.className = `pointer-events-auto bg-white/95 border ${borderStyle} rounded-3xl p-6 shadow-2xl backdrop-blur-md max-w-sm w-full flex flex-col items-center text-center space-y-3 transition-all duration-300 transform scale-90 opacity-0`;
+            
+            toast.innerHTML = `
+                <div class="w-14 h-14 rounded-2xl ${iconBg} flex items-center justify-center shadow-inner">
+                    <i data-lucide="${icon}" class="w-7 h-7 ${type === 'loading' ? 'animate-spin' : ''}"></i>
+                </div>
+                <div class="space-y-1">
+                    <h4 class="text-base font-extrabold text-slate-900">${title}</h4>
+                    ${desc ? `<p class="text-xs text-slate-500 font-medium leading-relaxed">${desc}</p>` : ''}
+                </div>
+            `;
+
+            container.appendChild(toast);
+            if (window.lucide) lucide.createIcons();
+
+            requestAnimationFrame(() => {
+                toast.classList.remove('scale-90', 'opacity-0');
+                toast.classList.add('scale-100', 'opacity-100');
+            });
+
+            setTimeout(() => {
+                toast.classList.remove('scale-100', 'opacity-100');
+                toast.classList.add('scale-90', 'opacity-0');
+                setTimeout(() => toast.remove(), 300);
+            }, type === 'loading' ? 2000 : 3000);
+        }
+
+        function nl_escapeHtml(str) {
+            return String(str || '').replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        }
+    </script>
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            if (window.lucide) lucide.createIcons();
+        });
+    </script>
+
+    <!-- =========================================================
+         ANIMASI LATAR: JARINGAN & ATOM (HITAM - GOLD)
+    ========================================================== -->
+    <script>
+    (function () {
+        const canvas = document.getElementById('bg-network');
+        if (!canvas) return;
+        const ctx = canvas.getContext('2d');
+        const landing = document.getElementById('view-landing');
+        const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const GOLD = '245,197,24';
+        let W = 0, H = 0, dpr = 1, nodes = [], atoms = [], t = 0;
+
+        function resize() {
+            dpr = Math.min(window.devicePixelRatio || 1, 2);
+            W = window.innerWidth; H = canvas.clientHeight || window.innerHeight;
+            canvas.width = W * dpr; canvas.height = H * dpr;
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            const n = Math.max(32, Math.min(80, Math.round(W * H / 17000)));
+            nodes = Array.from({ length: n }, () => ({
+                x: Math.random() * W, y: Math.random() * H,
+                vx: (Math.random() - .5) * .35, vy: (Math.random() - .5) * .35,
+                r: Math.random() * 1.6 + .8
+            }));
+            const base = Math.min(W, H);
+            atoms = [
+                { x: W * .14, y: H * .2,  size: base * .22, rot: 0,   sp: .004 },
+                { x: W * .88, y: H * .78, size: base * .28, rot: 1.2, sp: -.003 },
+                { x: W * .82, y: H * .12, size: base * .12, rot: .5,  sp: .006 }
+            ];
+        }
+
+        function drawAtom(a) {
+            const rx = a.size, ry = a.size * .36;
+            // inti bercahaya
+            const g = ctx.createRadialGradient(a.x, a.y, 0, a.x, a.y, a.size * .28);
+            g.addColorStop(0, 'rgba(255,230,120,.95)');
+            g.addColorStop(.4, 'rgba(' + GOLD + ',.45)');
+            g.addColorStop(1, 'rgba(' + GOLD + ',0)');
+            ctx.fillStyle = g;
+            ctx.beginPath(); ctx.arc(a.x, a.y, a.size * .28, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = 'rgba(255,240,170,1)';
+            ctx.beginPath(); ctx.arc(a.x, a.y, Math.max(3, a.size * .05), 0, Math.PI * 2); ctx.fill();
+            // 3 orbit + elektron
+            for (let i = 0; i < 3; i++) {
+                const rot = a.rot + i * Math.PI / 3;
+                ctx.strokeStyle = 'rgba(' + GOLD + ',.28)';
+                ctx.lineWidth = 1;
+                ctx.beginPath(); ctx.ellipse(a.x, a.y, rx, ry, rot, 0, Math.PI * 2); ctx.stroke();
+                const ang = t * (1.1 + i * .35) * (a.sp > 0 ? 1 : -1) + i * 2;
+                const ex = rx * Math.cos(ang), ey = ry * Math.sin(ang);
+                const px = a.x + ex * Math.cos(rot) - ey * Math.sin(rot);
+                const py = a.y + ex * Math.sin(rot) + ey * Math.cos(rot);
+                const eg = ctx.createRadialGradient(px, py, 0, px, py, 9);
+                eg.addColorStop(0, 'rgba(255,235,140,1)');
+                eg.addColorStop(1, 'rgba(' + GOLD + ',0)');
+                ctx.fillStyle = eg;
+                ctx.beginPath(); ctx.arc(px, py, 9, 0, Math.PI * 2); ctx.fill();
+            }
+        }
+
+        function frame() {
+            requestAnimationFrame(frame);
+            if (!landing.classList.contains('active') || document.hidden) return;
+            t += .012;
+            ctx.clearRect(0, 0, W, H);
+            const maxD = Math.min(150, W * .35);
+
+            // jaringan
+            for (let i = 0; i < nodes.length; i++) {
+                const a = nodes[i];
+                if (!reduce) {
+                    a.x += a.vx; a.y += a.vy;
+                    if (a.x < 0 || a.x > W) a.vx *= -1;
+                    if (a.y < 0 || a.y > H) a.vy *= -1;
+                }
+                for (let j = i + 1; j < nodes.length; j++) {
+                    const b = nodes[j];
+                    const dx = a.x - b.x, dy = a.y - b.y;
+                    const d = Math.sqrt(dx * dx + dy * dy);
+                    if (d < maxD) {
+                        ctx.strokeStyle = 'rgba(' + GOLD + ',' + (0.32 * (1 - d / maxD)).toFixed(3) + ')';
+                        ctx.lineWidth = .8;
+                        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+                    }
+                }
+                ctx.fillStyle = 'rgba(' + GOLD + ',.85)';
+                ctx.beginPath(); ctx.arc(a.x, a.y, a.r, 0, Math.PI * 2); ctx.fill();
+            }
+
+            // atom
+            atoms.forEach(a => {
+                if (!reduce) a.rot += a.sp * .25;
+                drawAtom(a);
+            });
+        }
+
+        resize();
+        window.addEventListener('resize', resize);
+        requestAnimationFrame(frame);
+    })();
+    </script>
+</body>
+</html>
